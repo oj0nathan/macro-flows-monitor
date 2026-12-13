@@ -25,6 +25,8 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Build data.json
         run: python scripts/build.py
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
       - name: Commit if changed (Vercel redeploys on push)
         run: |
           git config user.name "github-actions[bot]"

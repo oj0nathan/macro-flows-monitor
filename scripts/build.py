@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build public/data.json for the Macro Flows Monitor from free public sources.
 
-Sources (no API keys): FRED, Yahoo Finance chart API, CFTC Socrata API,
+Sources (all free; FRED optionally via a free API key in FRED_API_KEY): FRED, Yahoo Finance chart API, CFTC Socrata API,
 Bank of England IADB, Deutsche Bundesbank, Japan Ministry of Finance.
 
 Each section is built independently. If a source fails on a run, the section
@@ -15,6 +15,7 @@ import datetime as dt
 import io
 import json
 import math
+import os
 import sys
 import time
 import traceback
@@ -52,6 +53,20 @@ def get(url, timeout=60, tries=3, **kw):
 
 
 def fred(sid):
+    """FRED series. Uses the official API when FRED_API_KEY is set (works from cloud runners),
+    otherwise the keyless fredgraph.csv download."""
+    key = os.environ.get("FRED_API_KEY", "").strip()
+    if key:
+        try:
+            r = get("https://api.stlouisfed.org/fred/series/observations",
+                    params={"series_id": sid, "api_key": key, "file_type": "json",
+                            "observation_start": FETCH_START}, timeout=30, tries=2)
+            obs = r.json()["observations"]
+            s = pd.Series({pd.Timestamp(o["date"]): o["value"] for o in obs})
+            s = pd.to_numeric(s, errors="coerce").dropna()
+            return s[s.index <= pd.Timestamp.today().normalize()].rename(sid)
+        except Exception as e:  # never let the key path break the build; fall through to CSV
+            print(f"  FRED API failed for {sid}: {type(e).__name__}", flush=True)
     # FRED's CSV endpoint is often slow/blocked from cloud runners: short timeout, it is only a fallback
     r = get("https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": sid, "cosd": FETCH_START},
             timeout=25, tries=2)
