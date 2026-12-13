@@ -179,3 +179,12 @@ svg .ax { stroke: #15191f; }
   .top, main, .tape, .tabs { padding-left: 14px; padding-right: 14px; }
   .hint { display: none; }
 }
+
+/* rotation map + momentum ranks */
+.rrg { width: 100%; height: auto; display: block; }
+.ranks .rk { display: grid; grid-template-columns: 140px 1fr 64px; gap: 10px; align-items: center; margin: 7px 0; font-size: 12.5px; }
+.ranks .nm { color: #c5ced8; }
+.ranks .track { position: relative; height: 14px; background: #0b0e12; }
+.ranks .track .bar { position: absolute; top: 0; bottom: 0; opacity: .85; }
+.ranks .track i { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: #3a4350; }
+.ranks b { font-family: var(--mono); text-align: right; }

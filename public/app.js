@@ -147,7 +147,8 @@
     const titles = [];
     let top = 0;
     b.panes.forEach((p, i) => {
-      if (panesApi[i] && p.height) panesApi[i].setHeight(p.height);
+      // proportional stretch keeps small ribbon panes small once the chart lays out
+      if (panesApi[i] && p.height) { if (panesApi[i].setStretchFactor) panesApi[i].setStretchFactor(p.height); else panesApi[i].setHeight(p.height); }
       if (p.title) { const t = el("div", { class: "pane-title", style: `top:${top + i + 4}px` }, p.title); titles.push([i, t]); wrap.append(t); }
       top += p.height || 200;
     });
@@ -386,11 +387,58 @@
     return c;
   }
 
+  // ---------------------------------------------------------------- rotation map / ranks
+  function rrgBlock(b) {
+    const c = card(b);
+    const W = 560, H = 430, P = 34;
+    const pts = b.trails.flatMap((t) => t.trail);
+    let dx = Math.max(2.5, ...pts.map((p) => Math.abs(p[0] - 100))) * 1.08;
+    let dy = Math.max(2.5, ...pts.map((p) => Math.abs(p[1] - 100))) * 1.08;
+    const X = (v) => P + ((v - (100 - dx)) / (2 * dx)) * (W - 2 * P);
+    const Y = (v) => H - P - ((v - (100 - dy)) / (2 * dy)) * (H - 2 * P);
+    const cx = X(100), cy = Y(100);
+    const quad = (x, y, w, h, col, label, lx, ly, anchor) =>
+      `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${col}" opacity="0.07"/>` +
+      `<text x="${lx}" y="${ly}" text-anchor="${anchor}" style="font:700 11px var(--mono);letter-spacing:.18em;fill:${col}">${label}</text>`;
+    let svg = `<svg viewBox="0 0 ${W} ${H}" class="rrg" role="img" aria-label="${b.title}">`;
+    svg += quad(cx, P, W - P - cx, cy - P, "#2ecc71", "LEADING", W - P - 6, P + 16, "end");
+    svg += quad(cx, cy, W - P - cx, H - P - cy, "#f5c542", "WEAKENING", W - P - 6, H - P - 8, "end");
+    svg += quad(P, cy, cx - P, H - P - cy, "#ff5c5c", "LAGGING", P + 6, H - P - 8, "start");
+    svg += quad(P, P, cx - P, cy - P, "#4c9aff", "IMPROVING", P + 6, P + 16, "start");
+    svg += `<line x1="${P}" x2="${W - P}" y1="${cy}" y2="${cy}" stroke="#2a313a"/><line x1="${cx}" x2="${cx}" y1="${P}" y2="${H - P}" stroke="#2a313a"/>`;
+    svg += `<text x="${W - P}" y="${cy - 6}" text-anchor="end" style="font:10px var(--mono);fill:#5c6878">RS RATIO →</text>`;
+    svg += `<text x="${cx + 6}" y="${P - 8}" style="font:10px var(--mono);fill:#5c6878">RS MOMENTUM ↑</text>`;
+    for (const t of b.trails) {
+      const pp = t.trail.map((p) => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`);
+      const [lx, ly] = t.trail[t.trail.length - 1];
+      svg += `<polyline points="${pp.join(" ")}" fill="none" stroke="${t.color}" stroke-width="1.3" opacity="0.35"/>`;
+      t.trail.slice(0, -1).forEach((p) => { svg += `<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="1.6" fill="${t.color}" opacity="0.35"/>`; });
+      svg += `<circle cx="${X(lx).toFixed(1)}" cy="${Y(ly).toFixed(1)}" r="5" fill="${t.color}"><title>${t.name}: ratio ${lx.toFixed(2)}, momentum ${ly.toFixed(2)}</title></circle>`;
+      svg += `<text x="${(X(lx) + 8).toFixed(1)}" y="${(Y(ly) + 4).toFixed(1)}" style="font:600 11px var(--mono);fill:${t.color}">${t.name}</text>`;
+    }
+    svg += "</svg>";
+    c.append(el("div", { html: svg }));
+    c.append(source(b));
+    return c;
+  }
+  function ranksBlock(b) {
+    const c = card(b);
+    const max = Math.max(...b.items.map((x) => Math.abs(x.value)), 1e-9);
+    c.append(el("div", { class: "ranks" }, ...b.items.map((x) => {
+      const w = (Math.abs(x.value) / max) * 50;
+      return el("div", { class: "rk" }, el("span", { class: "nm" }, x.name),
+        el("div", { class: "track" }, el("div", { class: "bar", style: `background:${x.value >= 0 ? "#2ecc71" : "#ff5c5c"};left:${x.value >= 0 ? 50 : 50 - w}%;width:${w}%` }), el("i", {})),
+        el("b", { style: `color:${x.value >= 0 ? "#2ecc71" : "#ff5c5c"}` }, sgn(x.value, 2)));
+    })));
+    c.append(source(b));
+    return c;
+  }
+
   // ---------------------------------------------------------------- page
   const ACCENT = { "rates-regime": "#3b8cff", policy: "#ff8a1f", decomp: "#1fd1ff", curve: "#ffc93c",
-    cross: "#b07cff", gold: "#e8c547", fx: "#ff4d7a", liquidity: "#2ee6a6", credit: "#ff6b4a" };
+    cross: "#b07cff", gold: "#e8c547", fx: "#ff4d7a", equities: "#2ee6a6" };
   const RENDER = { chart: chartBlock, dials: dialsBlock, fedwatch: fedwatchBlock, strip: stripBlock, xlines: xlinesBlock,
-    decomp: decompBlock, matrix: matrixBlock, transitions: transitionsBlock, heatmap: heatmapBlock,
+    decomp: decompBlock, matrix: matrixBlock, rrg: rrgBlock, ranks: ranksBlock, transitions: transitionsBlock, heatmap: heatmapBlock,
     note: (b) => el("div", { class: "note-card" }, b.text) };
 
   function render(data) {
