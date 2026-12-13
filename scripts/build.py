@@ -1,0 +1,917 @@
+#!/usr/bin/env python3
+"""Build public/data.json for the Macro Flows Monitor from free public sources.
+
+Sources (no API keys): FRED, Yahoo Finance chart API, CFTC Socrata API,
+Bank of England IADB, Deutsche Bundesbank, Japan Ministry of Finance.
+
+Each section is built independently. If a source fails on a run, the section
+from the previous data.json is kept and flagged as stale, so one broken feed
+never takes the whole page down.
+"""
+from __future__ import annotations
+
+import calendar
+import datetime as dt
+import io
+import json
+import math
+import sys
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import requests
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "public" / "data.json"
+CONFIG = ROOT / "config"
+FETCH_START = "2013-01-01"   # history fetched (includes model warm-up)
+OUT_START = "2015-01-01"     # history written to the page
+
+S = requests.Session()
+S.headers.update({"User-Agent": "Mozilla/5.0 (compatible; macro-flows-monitor/1.0)"})
+
+
+# ----------------------------------------------------------------------------
+# Fetchers
+# ----------------------------------------------------------------------------
+def get(url, **kw):
+    last = None
+    for i in range(3):
+        try:
+            r = S.get(url, timeout=90, **kw)
+            r.raise_for_status()
+            return r
+        except Exception as e:  # noqa: BLE001
+            last = e
+            time.sleep(2 * (i + 1))
+    raise last
+
+
+def fred(sid):
+    r = get("https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": sid, "cosd": FETCH_START})
+    df = pd.read_csv(io.StringIO(r.text), index_col=0, parse_dates=True, na_values=".")
+    return pd.to_numeric(df.iloc[:, 0], errors="coerce").dropna().rename(sid)
+
+
+def yahoo(sym, rng="15y"):
+    r = get(f"https://query1.finance.yahoo.com/v8/finance/chart/{requests.utils.quote(sym)}",
+            params={"range": rng, "interval": "1d"})
+    res = r.json()["chart"]["result"][0]
+    ts = res.get("timestamp") or []
+    off = res["meta"].get("gmtoffset", 0) or 0
+    close = res["indicators"]["quote"][0]["close"]
+    idx = pd.to_datetime(np.array(ts, dtype="int64") + off, unit="s").normalize()
+    s = pd.Series(close, index=idx, dtype=float).dropna()
+    return s[~s.index.duplicated(keep="last")].rename(sym)
+
+
+def cftc(dataset, code, cols):
+    p = {
+        "cftc_contract_market_code": code,
+        "$where": f"report_date_as_yyyy_mm_dd >= '{FETCH_START}'",
+        "$order": "report_date_as_yyyy_mm_dd",
+        "$limit": 5000,
+        "$select": ",".join(["report_date_as_yyyy_mm_dd"] + cols),
+    }
+    df = pd.DataFrame(get(f"https://publicreporting.cftc.gov/resource/{dataset}.json", params=p).json())
+    df.index = pd.to_datetime(df.pop("report_date_as_yyyy_mm_dd")) + pd.Timedelta(days=3)  # Tue as-of, Fri release
+    return df.astype(float)
+
+
+def boe(codes):
+    p = {"csv.x": "yes", "Datefrom": "01/Jan/2013", "Dateto": "now", "SeriesCodes": ",".join(codes),
+         "CSVF": "TN", "UsingCodes": "Y"}
+    df = pd.read_csv(io.StringIO(get("https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp",
+                                     params=p).text))
+    df.index = pd.to_datetime(df.pop("DATE"), format="%d %b %Y")
+    return df.apply(pd.to_numeric, errors="coerce").sort_index()
+
+
+def bbk(mat):
+    url = f"https://api.statistiken.bundesbank.de/rest/data/BBSIS/D.I.ZAR.ZI.EUR.S1311.B.A604.{mat}.R.A.A._Z._Z.A"
+    txt = get(url, params={"format": "csv", "startPeriod": FETCH_START}).content.decode("utf-8-sig")
+    data = {}
+    for line in txt.splitlines():
+        parts = line.split(";")
+        if len(parts) >= 2 and len(parts[0]) == 10 and parts[0][4] == "-":
+            try:
+                data[pd.Timestamp(parts[0])] = float(parts[1].replace(",", "."))
+            except ValueError:
+                pass
+    return pd.Series(data, dtype=float).sort_index()
+
+
+def jgb():
+    base = "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/"
+    frames = []
+    for u in (base + "historical/jgbcme_all.csv", base + "jgbcme.csv"):
+        txt = get(u).content.decode("latin-1")
+        df = pd.read_csv(io.StringIO(txt), skiprows=1, na_values=["-", ""])
+        df = df.rename(columns={df.columns[0]: "Date"}).dropna(subset=["Date"])
+        df.index = pd.to_datetime(df.pop("Date"), format="%Y/%m/%d", errors="coerce")
+        frames.append(df[df.index.notna()].apply(pd.to_numeric, errors="coerce"))
+    out = pd.concat(frames).sort_index()
+    out = out[~out.index.duplicated(keep="last")]
+    return out[out.index >= FETCH_START]
+
+
+MONTH_CODES = "FGHJKMNQUVXZ"
+
+
+def fetch_all():
+    jobs = {}
+    fred_ids = ["DGS1MO", "DGS3MO", "DGS6MO", "DGS1", "DGS2", "DGS3", "DGS5", "DGS7", "DGS10", "DGS20", "DGS30",
+                "DFII5", "DFII7", "DFII10", "DFII20", "DFII30", "EFFR", "SOFR", "IORB", "DFEDTARU", "DFEDTARL"]
+    for f in fred_ids:
+        jobs["fred:" + f] = (fred, (f,))
+    for y in ["^MOVE", "^GVZ", "^GSPC", "^VIX", "GC=F", "DX-Y.NYB", "CL=F", "HG=F",
+              "EURUSD=X", "JPY=X", "GBPUSD=X", "AUDUSD=X"]:
+        jobs["yf:" + y] = (yahoo, (y,))
+    today = dt.date.today()
+    for k in range(16):
+        y, m = today.year + (today.month - 1 + k) // 12, (today.month - 1 + k) % 12 + 1
+        t = f"ZQ{MONTH_CODES[m - 1]}{y % 100:02d}.CBT"
+        jobs[f"zq:{y}-{m:02d}"] = (yahoo, (t, "6mo"))
+    tff = ["open_interest_all", "lev_money_positions_long", "lev_money_positions_short",
+           "asset_mgr_positions_long", "asset_mgr_positions_short"]
+    jobs["cftc:ust10"] = (cftc, ("gpe5-46if", "043602", tff))
+    jobs["cftc:gold"] = (cftc, ("72hh-3qpy", "088691",
+                                ["open_interest_all", "m_money_positions_long_all", "m_money_positions_short_all"]))
+    jobs["boe"] = (boe, (["IUDSNZC", "IUDMNZC", "IUDSIZC", "IUDMIZC"],))
+    jobs["bbk:5"] = (bbk, ("R05XX",))
+    jobs["bbk:10"] = (bbk, ("R10XX",))
+    jobs["jgb"] = (jgb, ())
+
+    raw, errors = {}, {}
+
+    def run(item):
+        key, (fn, args) = item
+        try:
+            return key, fn(*args), None
+        except Exception as e:  # noqa: BLE001
+            return key, None, f"{type(e).__name__}: {e}"
+
+    with ThreadPoolExecutor(max_workers=10) as ex:
+        for key, val, err in ex.map(run, jobs.items()):
+            if err:
+                errors[key] = err
+                if not key.startswith("zq:"):
+                    print(f"  ! {key}: {err}", file=sys.stderr)
+            else:
+                raw[key] = val
+    return raw, errors
+
+
+# ----------------------------------------------------------------------------
+# Helpers
+# ----------------------------------------------------------------------------
+EPOCH = pd.Timestamp("1970-01-01")
+
+
+def ser(s, nd=3, start=OUT_START):
+    """Series -> [[day_number, value], ...] (day_number = days since 1970-01-01)."""
+    s = s.replace([np.inf, -np.inf], np.nan).dropna()
+    s = s[s.index >= start]
+    days = ((s.index - EPOCH).days).astype(int)
+    return [[int(d), round(float(v), nd)] for d, v in zip(days, s.values)]
+
+
+def cat(s, start=OUT_START):
+    """Categorical series -> [[day, int]]."""
+    s = s.dropna()
+    s = s[s.index >= start]
+    days = ((s.index - EPOCH).days).astype(int)
+    return [[int(d), int(v)] for d, v in zip(days, s.values)]
+
+
+def norm_impulse(s, fast=5, slow=20, win=252):
+    d = s.ewm(span=fast).mean() - s.ewm(span=slow).mean()
+    return d / d.rolling(win, min_periods=60).std()
+
+
+def zscore(s, win=252, minp=60):
+    return (s - s.rolling(win, min_periods=minp).mean()) / s.rolling(win, min_periods=minp).std()
+
+
+def strength(sig, win=252):
+    return sig.abs().rolling(win, min_periods=60).rank(pct=True) * 100
+
+
+def run_length(codes):
+    codes = codes.dropna()
+    if codes.empty:
+        return 0
+    last = codes.iloc[-1]
+    n = 0
+    for v in codes.values[::-1]:
+        if v != last:
+            break
+        n += 1
+    return n
+
+
+def last_date(s):
+    return s.dropna().index[-1].strftime("%Y-%m-%d")
+
+
+def bday_align(*series):
+    df = pd.concat(series, axis=1)
+    df = df[df.index.dayofweek < 5]
+    # never forward-fill past the last real observation of the slowest series
+    end = min(s.dropna().index[-1] for s in series)
+    return df.ffill(limit=3).loc[:end]
+
+
+def chg_at(s, days_back):
+    """Value change from the last observation on/before (last date - days_back)."""
+    s = s.dropna()
+    ref = s[s.index <= s.index[-1] - pd.Timedelta(days=days_back)]
+    return None if ref.empty else float(s.iloc[-1] - ref.iloc[-1])
+
+
+# Palette (kept in sync with public/style.css)
+C = dict(blue="#4c9aff", orange="#ff9f43", green="#2ecc71", red="#ff5c5c", purple="#b18cff",
+         cyan="#22d3ee", yellow="#f5c542", gray="#9aa4b2", white="#e6edf3", pink="#f472b6", teal="#2dd4bf")
+
+# ----------------------------------------------------------------------------
+# Regime engine (used for US 10Y and gold)
+# ----------------------------------------------------------------------------
+def regime_engine(level, implied, positioning, *, is_yield):
+    """Three-angle regime model.
+
+    volatility  : impulse of implied vol (fast vs slow EMA, normalised)  -> expanding / contracting
+    positioning : impulse of the implied-minus-realized vol premium       -> rising / falling hedging demand
+    direction   : 20d move scaled by 60d realized vol (a t-stat)         -> up / down
+    positioning (cyan) : CFTC net positioning z-score, weekly
+    """
+    df = bday_align(level.rename("lvl"), implied.rename("iv"))
+    lvl = df["lvl"].dropna()
+    chg = lvl.diff() * 100 if is_yield else np.log(lvl).diff() * 100
+    rv = chg.rolling(20).std() * math.sqrt(252)
+    iv = df["iv"].reindex(lvl.index)
+    vol_sig = norm_impulse(iv)
+    prem = iv - rv
+    pos_sig = norm_impulse(prem)
+    dir_sig = chg.rolling(20).sum() / (chg.rolling(60).std() * math.sqrt(20))
+    pos_idx = positioning.reindex(lvl.index, method="ffill") if positioning is not None else None
+    return dict(level=lvl, chg=chg, rv=rv, iv=iv, prem=prem, vol=vol_sig, pos=pos_sig, dir=dir_sig, cftc=pos_idx)
+
+
+def regime_blocks(prefix, name, m, *, up_label, down_label, up_color, down_color, level_fmt, sources, cftc_label,
+                  iv_label):
+    vol_state = (m["vol"] > 0).astype(float).where(m["vol"].notna())
+    pos_state = (m["pos"] > 0).astype(float).where(m["pos"].notna())
+    dir_state = (m["dir"] > 0).astype(float).where(m["dir"].notna())
+
+    def dial(title, sig, on, off, on_c, off_c):
+        v = sig.dropna()
+        st = strength(sig).dropna()
+        is_on = v.iloc[-1] > 0
+        return dict(title=title, state=on if is_on else off, color=on_c if is_on else off_c,
+                    strength=round(float(st.iloc[-1])), value=round(float(v.iloc[-1]), 2),
+                    days=run_length((sig > 0).where(sig.notna())))
+
+    dials = dict(type="dials", id=f"{prefix}-dials", items=[
+        dial("Volatility", m["vol"], "Expanding", "Contracting", C["yellow"], C["blue"]),
+        dial("Positioning pressure", m["pos"], "Rising", "Falling", C["purple"], C["orange"]),
+        dial("Direction", m["dir"], up_label, down_label, up_color, down_color),
+    ], level=dict(name=name, value=round(float(m["level"].iloc[-1]), 3), fmt=level_fmt,
+                  asof=last_date(m["level"])),
+        note="Strength = percentile of today's signal size within the past year. The biggest moves tend to come "
+             "when all three regimes point the same way.")
+
+    panes = [
+        dict(height=170, series=[
+            dict(type="band", data=cat(dir_state), colors=[down_color, up_color], labels=[down_label, up_label]),
+            dict(type="line", name=name, color=C["white"], data=ser(m["level"], 3), fmt=level_fmt)]),
+        dict(height=120, title="Volatility impulse", series=[
+            dict(type="band", data=cat(vol_state), colors=[C["blue"], C["yellow"]], labels=["Contracting", "Expanding"]),
+            dict(type="line", name=f"{iv_label} impulse", color=C["white"], data=ser(m["vol"], 2), zero=True)]),
+        dict(height=120, title="Positioning pressure", series=[
+            dict(type="band", data=cat(pos_state), colors=[C["orange"], C["purple"]], labels=["Falling", "Rising"]),
+            dict(type="line", name="Hedging-premium impulse", color=C["white"], data=ser(m["pos"], 2), zero=True)]
+             + ([dict(type="line", name=cftc_label, color=C["cyan"], data=ser(m["cftc"], 2), scale="left")]
+                if m["cftc"] is not None else [])),
+        dict(height=120, title="Direction", series=[
+            dict(type="band", data=cat(dir_state), colors=[down_color, up_color], labels=[down_label, up_label]),
+            dict(type="line", name="20d move ÷ vol", color=C["white"], data=ser(m["dir"], 2), zero=True)]),
+    ]
+    chart = dict(type="chart", id=f"{prefix}-chart", title=f"{name} · three-angle regime", window=183, wide=True,
+                 panes=panes, source=sources,
+                 info=(f"Top: {name} with the direction regime shaded. Volatility: is {iv_label} (options-implied vol) "
+                       "accelerating (yellow) or fading (blue) — a fast-vs-slow average gap, scaled by its own 1y "
+                       "history. Positioning pressure: the premium of implied over realized vol; when it is rising "
+                       "(purple), traders are paying up for protection, when falling (orange), complacency. "
+                       f"Cyan: {cftc_label}, from the weekly CFTC report — it often turns before the other two. "
+                       "Direction: the 20-day move divided by recent volatility, so 2 means a two-sigma trend."))
+    return dials, chart
+
+
+# ----------------------------------------------------------------------------
+# Section builders
+# ----------------------------------------------------------------------------
+def sec_rates_regime(R):
+    y10 = R["fred:DGS10"]
+    cf = R["cftc:ust10"]
+    lev_net = (cf.lev_money_positions_long - cf.lev_money_positions_short) / cf.open_interest_all * 100
+    m = regime_engine(y10, R["yf:^MOVE"], zscore(lev_net, 156, 52), is_yield=True)
+    dials, chart = regime_blocks(
+        "r10", "US 10Y yield", m, up_label="Yields up", down_label="Yields down", up_color=C["red"],
+        down_color=C["green"], level_fmt="%", iv_label="MOVE",
+        cftc_label="Leveraged funds net 10Y futures (z)",
+        sources="FRED (DGS10) · Yahoo Finance (^MOVE) · CFTC Traders in Financial Futures")
+    proxy = dict(type="note", text="Free-data build: volatility uses the ICE BofA MOVE index (implied Treasury vol) "
+                                   "and positioning uses the implied-minus-realized premium plus CFTC leveraged-fund "
+                                   "positioning, in place of single-tenor options skew and dealer hedging flows.")
+    return dict(id="rates-regime", num="01", title="US 10Y · interest-rate regime",
+                intro="Volatility, positioning pressure and direction around the 10-year: the three angles for "
+                      "managing rate risk.", blocks=[dials, chart, proxy]), m
+
+
+def load_fomc():
+    cfg = json.loads((CONFIG / "fomc.json").read_text())
+    return [pd.Timestamp(d) for d in cfg["meetings"]]
+
+
+def sec_policy(R):
+    effr = R["fred:EFFR"]
+    lower, upper = R["fred:DFEDTARL"].iloc[-1], R["fred:DFEDTARU"].iloc[-1]
+    today = pd.Timestamp(dt.date.today())
+    strip_hist = {}
+    for k, v in R.items():
+        if k.startswith("zq:") and len(v):
+            y, mth = map(int, k[3:].split("-"))
+            strip_hist[(y, mth)] = 100 - v
+    keys = sorted(strip_hist)
+    if not keys:
+        raise RuntimeError("no fed funds futures")
+
+    def strip_at(days_back):
+        out = {}
+        for k in keys:
+            s = strip_hist[k]
+            ref = s[s.index <= s.index[-1] - pd.Timedelta(days=days_back)] if days_back else s
+            out[k] = None if ref.empty else round(float(ref.iloc[-1]), 4)
+        return out
+
+    now = strip_at(0)
+    windows = {"1d": 1, "1w": 7, "1m": 30, "3m": 91}
+    strip_block = dict(
+        type="strip", id="ff-strip", title="Implied policy path — now vs before",
+        categories=[dt.date(y, m, 1).strftime("%b'%y") for y, m in keys],
+        now=[now[k] for k in keys], before={w: [v for v in strip_at(d).values()] for w, d in windows.items()},
+        default="1w", unit="%",
+        source="Yahoo Finance — CME 30-day fed funds futures (ZQ); implied rate = 100 − price",
+        info="Average effective fed funds rate priced for each contract month. Solid bar = today, pale bar = the "
+             "chosen look-back. The bp label is the repricing: red = hawkish (higher), green = dovish (lower).")
+
+    # FedWatch-style probabilities (CME published method, on last trades)
+    meetings = [m for m in load_fomc() if m > today]
+    meeting_months = {(m.year, m.month) for m in load_fomc()}
+    start = float(effr.iloc[-1])
+    dist = {0: 1.0}
+    rows = []
+    for mt in meetings:
+        key = (mt.year, mt.month)
+        avg = now.get(key)
+        if avg is None:
+            break
+        n = calendar.monthrange(mt.year, mt.month)[1]
+        d = mt.day
+        nxt = (mt.year + mt.month // 12, mt.month % 12 + 1)
+        if nxt not in meeting_months and now.get(nxt) is not None:
+            end = now[nxt]
+        else:
+            end = (avg * n - start * (d - 1)) / (n - d + 1)
+        steps = (end - start) / 0.25
+        k = math.floor(steps)
+        p = steps - k
+        new = {}
+        for s_, pr in dist.items():
+            new[s_ + k] = new.get(s_ + k, 0) + pr * (1 - p)
+            new[s_ + k + 1] = new.get(s_ + k + 1, 0) + pr * p
+        dist = {s_: v for s_, v in new.items() if v > 1e-6}
+        tick = f"ZQ{MONTH_CODES[mt.month - 1]}{mt.year % 100:02d}"
+        rows.append(dict(meeting=mt.strftime("%b %d, %Y"), contract=tick, price=round(100 - avg, 4),
+                         rate_after=round(end, 3), dist={str(s_): round(v * 100, 1) for s_, v in dist.items()}))
+        start = end
+    allsteps = sorted({int(s_) for r in rows for s_, v in r["dist"].items() if v >= 0.1} | {0})
+    buckets = [dict(step=s_, label=f"{round((lower + 0.25 * s_) * 100)}–{round((lower + 0.25 * (s_ + 1)) * 100)}",
+                    now=s_ == 0) for s_ in allsteps]
+    fw = dict(type="fedwatch", id="fedwatch", title="What fed funds futures price for each meeting",
+              buckets=buckets, rows=rows,
+              note=f"Current target {lower:.2f}–{upper:.2f}%, EFFR {float(effr.iloc[-1]):.2f}%. CME FedWatch's "
+                   "published method, run on Yahoo's last-trade ZQ prices rather than CME live mids, so expect "
+                   "differences of a few points, mostly at the first meeting. Meeting dates: config/fomc.json.",
+              source="Yahoo Finance (ZQ) · FRED (EFFR, target range)",
+              info="Each meeting's move is read from the futures as a mix of the two nearest 25bp outcomes, then "
+                   "chained meeting to meeting into a full probability distribution of the target range.")
+
+    corridor = dict(type="chart", id="corridor", title="Policy corridor", window=365, source="FRED, St. Louis Fed",
+                    info="Where overnight money trades inside the Fed's administered rates. SOFR pressing above IORB "
+                         "is the classic sign reserves are getting scarce.",
+                    panes=[dict(height=260, series=[
+                        dict(type="line", name="IORB", color=C["purple"], data=ser(R["fred:IORB"], 2), step=True),
+                        dict(type="line", name="Target upper", color=C["gray"], data=ser(R["fred:DFEDTARU"], 2),
+                             step=True, dash=True),
+                        dict(type="line", name="Target lower", color=C["gray"], data=ser(R["fred:DFEDTARL"], 2),
+                             step=True, dash=True),
+                        dict(type="line", name="SOFR", color=C["orange"], data=ser(R["fred:SOFR"], 2)),
+                        dict(type="line", name="EFFR", color=C["blue"], data=ser(effr, 2))])])
+    return dict(id="policy", num="02", title="Policy & short rates",
+                intro="The priced meeting path and its probability distribution, and where overnight money sits "
+                      "inside the Fed corridor.", blocks=[fw, strip_block, corridor])
+
+
+TENORS_REAL = [5, 7, 10, 20, 30]
+
+
+def sec_decomp(R):
+    nom = {t: R[f"fred:DGS{t}"] for t in TENORS_REAL}
+    real = {t: R[f"fred:DFII{t}"] for t in TENORS_REAL}
+    df = bday_align(*[nom[t].rename(f"n{t}") for t in TENORS_REAL], *[real[t].rename(f"r{t}") for t in TENORS_REAL])
+    df = df.dropna()
+    for t in TENORS_REAL:
+        df[f"b{t}"] = df[f"n{t}"] - df[f"r{t}"]
+    last = df.index[-1]
+
+    def at(days):
+        sub = df[df.index <= last - pd.Timedelta(days=days)]
+        return sub.iloc[-1] if len(sub) else df.iloc[0]
+
+    cats = [f"{t}Y" for t in TENORS_REAL]
+    m1 = at(30)
+    complex_block = dict(
+        type="xlines", id="curve-complex", title="Curve complex — nominal, real and breakeven", unit="%",
+        categories=cats, asof=last.strftime("%Y-%m-%d"),
+        lines=[dict(name="Nominal", color=C["white"], values=[round(df[f"n{t}"].iloc[-1], 3) for t in TENORS_REAL]),
+               dict(name="Real (TIPS)", color=C["blue"], values=[round(df[f"r{t}"].iloc[-1], 3) for t in TENORS_REAL]),
+               dict(name="Breakeven", color=C["orange"], values=[round(df[f"b{t}"].iloc[-1], 3) for t in TENORS_REAL]),
+               dict(name="Nominal 1m ago", color=C["white"], dash=True, values=[round(m1[f"n{t}"], 3) for t in TENORS_REAL]),
+               dict(name="Real 1m ago", color=C["blue"], dash=True, values=[round(m1[f"r{t}"], 3) for t in TENORS_REAL]),
+               dict(name="Breakeven 1m ago", color=C["orange"], dash=True, values=[round(m1[f"b{t}"], 3) for t in TENORS_REAL])],
+        source="FRED (DGS, DFII) · breakeven = nominal − TIPS real",
+        info="Nominal yield = real yield + breakeven inflation, at each tenor. Solid = latest, dashed = one month ago. "
+             "Free-data build: breakevens from TIPS replace inflation swaps; the two usually differ by a few tens of bp "
+             "(the swap–breakeven basis) but move together.")
+
+    windows = {"1d": 1, "1w": 7, "1m": 30, "3m": 91, "1y": 365}
+    decomp = dict(
+        type="decomp", id="curve-decomp", title="Curve decomposition — what moved each tenor", unit="bp",
+        categories=cats, default="1m",
+        windows={w: dict(real=[round((df[f"r{t}"].iloc[-1] - at(d)[f"r{t}"]) * 100, 1) for t in TENORS_REAL],
+                         be=[round((df[f"b{t}"].iloc[-1] - at(d)[f"b{t}"]) * 100, 1) for t in TENORS_REAL],
+                         nom=[round((df[f"n{t}"].iloc[-1] - at(d)[f"n{t}"]) * 100, 1) for t in TENORS_REAL])
+                 for w, d in windows.items()},
+        source="FRED · exact identity Δnominal = Δreal + Δbreakeven",
+        info="Each tenor's yield change over the window, split into the real-yield leg (growth / term premium / "
+             "policy) and the breakeven leg (inflation compensation). A real-led selloff tightens financial "
+             "conditions; a breakeven-led one is an inflation scare.")
+
+    def attr_chart(t):
+        n = (df[f"n{t}"].diff(20) * 100)
+        r = (df[f"r{t}"].diff(20) * 100)
+        b = (df[f"b{t}"].diff(20) * 100)
+        share = (r.abs() / (r.abs() + b.abs())) * 100
+        return dict(type="chart", id=f"attr{t}", title=f"US {t}Y · rolling 20-day attribution", window=365,
+                    source="FRED · exact identity, not a model fit",
+                    info=f"Rolling 20-day change in the {t}Y nominal yield (white line) stacked into its real (blue) "
+                         "and breakeven (orange) legs. The lower pane is the share of the move explained by real "
+                         "yields.",
+                    panes=[dict(height=220, series=[
+                        dict(type="stack", components=[
+                            dict(name="Δ real", color=C["blue"], data=ser(r, 1)),
+                            dict(name="Δ breakeven", color=C["orange"], data=ser(b, 1))]),
+                        dict(type="line", name="Δ nominal (20d, bp)", color=C["white"], data=ser(n, 1), zero=True)]),
+                        dict(height=90, series=[dict(type="line", name="Real share of move %", color=C["blue"],
+                                                     data=ser(share, 0))])])
+
+    made_of = dict(type="chart", id="made-of-10", title="What the 10Y is made of", window=730, wide=True,
+                   source="FRED (DGS10, DFII10)",
+                   info="The 10-year nominal yield and its two parts: the TIPS real yield and the breakeven "
+                        "inflation rate.",
+                   panes=[dict(height=260, series=[
+                       dict(type="line", name="Nominal 10Y", color=C["white"], data=ser(df["n10"])),
+                       dict(type="line", name="Real 10Y", color=C["blue"], data=ser(df["r10"])),
+                       dict(type="line", name="Breakeven 10Y", color=C["orange"], data=ser(df["b10"]))])])
+    return dict(id="decomp", num="03", title="Rate decomposition",
+                intro="Every yield split into real and inflation legs — which one is driving tells you what kind of "
+                      "move it is.", blocks=[complex_block, decomp, made_of, attr_chart(5), attr_chart(10)])
+
+
+CURVE_REG = ["Bull steepener", "Bull flattener", "Bear steepener", "Bear flattener", "Twist steepener",
+             "Twist flattener"]
+CURVE_COL = ["#22c55e", "#86efac", "#ef4444", "#fca5a5", "#a78bfa", "#f5c542"]
+TRIGGER = {
+    0: "Stays while front-end yields fall faster than the long end (cuts being priced). Flips to bull flattener "
+       "if the long end starts to rally harder (growth scare / duration bid).",
+    1: "Stays while long yields fall faster (duration bid, growth fears). Flips to bull steepener once the front "
+       "end leads lower, usually when cuts become imminent.",
+    2: "Stays while long yields rise faster (term premium, supply, inflation risk). Flips to bear flattener if the "
+       "front end takes over (hawkish repricing).",
+    3: "Stays while front-end yields rise faster (hikes being priced). Flips to bear steepener if term premium "
+       "takes over at the long end.",
+    4: "Front end falling while the long end rises — easing priced with term premium building. Usually resolves "
+       "into a bull or bear steepener.",
+    5: "Front end rising while the long end falls — policy tightening into a growth scare. Usually resolves into "
+       "a bear or bull flattener.",
+}
+
+
+def classify_curve(short, long, w=10):
+    ds = short.diff(w) * 100
+    dl = long.diff(w) * 100
+    code = pd.Series(np.nan, index=short.index)
+    steep = (dl - ds) > 0
+    both_dn = (ds <= 0) & (dl <= 0)
+    both_up = (ds >= 0) & (dl >= 0)
+    code[both_dn & steep] = 0
+    code[both_dn & ~steep] = 1
+    code[both_up & steep] = 2
+    code[both_up & ~steep] = 3
+    code[(ds < 0) & (dl > 0)] = 4
+    code[(ds > 0) & (dl < 0)] = 5
+    return code.where(ds.notna() & dl.notna())
+
+
+def sec_curve(R):
+    n = {t: R[f"fred:DGS{t}"] for t in [2, 5, 10, 30]}
+    r = {t: R[f"fred:DFII{t}"] for t in [5, 10, 30]}
+    df = bday_align(*[n[t].rename(f"n{t}") for t in n], *[r[t].rename(f"r{t}") for t in r]).dropna()
+    for t in [5, 10, 30]:
+        df[f"b{t}"] = df[f"n{t}"] - df[f"r{t}"]
+    curves = [("Nominal", "n", [(2, 5), (2, 10), (5, 10), (5, 30), (10, 30)]),
+              ("Real", "r", [(5, 10), (5, 30), (10, 30)]),
+              ("Breakeven", "b", [(5, 10), (5, 30), (10, 30)])]
+    pairs = ["2s5s", "2s10s", "5s10s", "5s30s", "10s30s"]
+    matrix_rows = []
+    codes_store = {}
+    for name, p, prs in curves:
+        cells = {}
+        for a, b in prs:
+            code = classify_curve(df[f"{p}{a}"], df[f"{p}{b}"])
+            codes_store[(p, a, b)] = code
+            c = int(code.dropna().iloc[-1])
+            spread = (df[f"{p}{b}"] - df[f"{p}{a}"]).iloc[-1] * 100
+            cells[f"{a}s{b}s"] = dict(regime=CURVE_REG[c], color=CURVE_COL[c], days=run_length(code),
+                                      spread=round(float(spread), 1))
+        matrix_rows.append(dict(name=name, cells=cells))
+    matrix = dict(type="matrix", id="curve-matrix", title="Regime matrix — every pair, every curve", cols=pairs,
+                  rows=matrix_rows, legend=[dict(name=n_, color=c_) for n_, c_ in zip(CURVE_REG, CURVE_COL)],
+                  source="FRED · 10-business-day changes of each leg",
+                  info="Each cell classifies the last 10 business days of that spread: bull = yields falling, bear = "
+                       "rising; steepener/flattener = which leg moved more; twist = legs moving in opposite "
+                       "directions. Figures: spread level in bp and days in the current regime. Cells that break "
+                       "from their row are where the curve disagrees with itself.")
+
+    def ribbon(name, p, a, b):
+        code = codes_store[(p, a, b)]
+        spread = (df[f"{p}{b}"] - df[f"{p}{a}"]) * 100
+        return dict(height=150, title=f"{name} {a}s{b}s", series=[
+            dict(type="band", data=cat(code), colors=CURVE_COL, labels=CURVE_REG),
+            dict(type="line", name=f"{name} {a}s{b}s (bp)", color=C["white"], data=ser(spread, 1))])
+
+    ribbons = dict(type="chart", id="curve-ribbons", title="Regime history — nominal 2s10s, real & breakeven 5s30s",
+                   window=183, wide=True, source="FRED",
+                   info="Spread level with its rolling regime shaded underneath. Drag to scroll back through "
+                        "history; scroll to zoom.",
+                   panes=[ribbon("Nominal", "n", 2, 10), ribbon("Real", "r", 5, 30), ribbon("Breakeven", "b", 5, 30)])
+
+    # Transitions: from today's nominal 2s10s regime, what was the regime 20 business days later?
+    code = codes_store[("n", 2, 10)].dropna().astype(int)
+    fwd = code.shift(-20)
+    spread = (df["n10"] - df["n2"]) * 100
+    fwd_spread = (spread.shift(-20) - spread).reindex(code.index)
+    cur = int(code.iloc[-1])
+    mask = (code == cur) & fwd.notna()
+    probs = [round(float((fwd[mask] == k).mean() * 100), 1) for k in range(6)]
+    runs = []
+    cnt = 1
+    vals = code.values
+    for i in range(1, len(vals)):
+        if vals[i] == vals[i - 1]:
+            cnt += 1
+        else:
+            if vals[i - 1] == cur:
+                runs.append(cnt)
+            cnt = 1
+    trans = dict(type="transitions", id="curve-trans", title="Nominal 2s10s — what has followed this regime",
+                 current=CURVE_REG[cur], color=CURVE_COL[cur], days=run_length(code),
+                 median_run=int(np.median(runs)) if runs else None,
+                 samples=int(mask.sum()),
+                 avg_fwd=round(float(fwd_spread[mask].mean()), 1),
+                 probs=[dict(name=CURVE_REG[k], color=CURVE_COL[k], p=probs[k]) for k in range(6)],
+                 trigger=TRIGGER[cur],
+                 source="FRED · empirical, all days since 2013 in the same regime",
+                 info="Of all past days in today's 2s10s regime, how often each regime was in place 20 business "
+                      "days later, and the average 20-day change in the spread. History, not a forecast.")
+    return dict(id="curve", num="04", title="Curve regimes",
+                intro="Bull/bear, steepener/flattener — across every spread on the nominal, real and breakeven "
+                      "curves, and what has historically followed.", blocks=[matrix, trans, ribbons]), codes_store
+
+
+XREG = []
+for i in range(8):
+    s, y, d = (i >> 2) & 1, (i >> 1) & 1, i & 1
+    XREG.append(f"Stocks {'▲' if s else '▼'} · Yields {'▲' if y else '▼'} · Dollar {'▲' if d else '▼'}")
+XCOL = ["#ef4444", "#f97316", "#a78bfa", "#ec4899", "#22c55e", "#14b8a6", "#3b82f6", "#f5c542"]
+
+
+def sec_cross(R, y10):
+    spx, dxy, gold, oil = R["yf:^GSPC"], R["yf:DX-Y.NYB"], R["yf:GC=F"], R["yf:CL=F"]
+    df = bday_align(spx.rename("spx"), y10.rename("y10"), dxy.rename("dxy"), gold.rename("gold"),
+                    oil.rename("oil")).dropna()
+    rets = pd.DataFrame({"S&P 500": np.log(df.spx).diff(), "UST 10Y": df.y10.diff(),
+                         "Dollar (DXY)": np.log(df.dxy).diff(), "Gold": np.log(df.gold).diff(),
+                         "Oil": np.log(df.oil).diff()}).dropna()
+
+    def mom(x):
+        return x.rolling(20).sum() / (x.rolling(60).std() * math.sqrt(20))
+
+    ms, my, md = mom(rets["S&P 500"]), mom(rets["UST 10Y"]), mom(rets["Dollar (DXY)"])
+    code = ((ms > 0).astype(int) * 4 + (my > 0).astype(int) * 2 + (md > 0).astype(int)).where(
+        ms.notna() & my.notna() & md.notna())
+    cur = int(code.dropna().iloc[-1])
+    timeline = dict(type="chart", id="xasset-timeline", title="Cross-asset regime timeline", window=365, wide=True,
+                    source="Yahoo Finance (^GSPC, DX-Y.NYB) · FRED (DGS10)",
+                    current=dict(name=XREG[cur], color=XCOL[cur], days=run_length(code)),
+                    info="Every day sorted into one of 8 regimes by the sign of the vol-scaled 20-day trend in the "
+                         "S&P 500, the 10Y yield and the dollar. Stocks up with yields down and dollar down is the "
+                         "classic easy-liquidity mix; stocks down, yields down, dollar up is risk-off.",
+                    panes=[dict(height=90, series=[dict(type="band", data=cat(code), colors=XCOL, labels=XREG)]),
+                           dict(height=200, series=[
+                               dict(type="line", name="S&P 500 trend", color=C["green"], data=ser(ms, 2), zero=True),
+                               dict(type="line", name="10Y yield trend", color=C["red"], data=ser(my, 2)),
+                               dict(type="line", name="Dollar trend", color=C["blue"], data=ser(md, 2))])])
+
+    win = 60
+    cols = list(rets.columns)
+    vals = rets.values
+    link = np.full(len(rets), np.nan)
+    for i in range(win, len(rets) + 1):
+        c = np.corrcoef(vals[i - win:i].T)
+        if np.isfinite(c).all():
+            link[i - 1] = np.linalg.eigvalsh(c)[-1] / len(cols) * 100
+    link = pd.Series(link, index=rets.index)
+    pair_specs = [("S&P 500", "UST 10Y", "Stocks vs yields", C["green"]),
+                  ("S&P 500", "Dollar (DXY)", "Stocks vs dollar", C["blue"]),
+                  ("UST 10Y", "Dollar (DXY)", "Yields vs dollar", C["red"]),
+                  ("Gold", "Dollar (DXY)", "Gold vs dollar", C["yellow"]),
+                  ("Oil", "UST 10Y", "Oil vs yields", C["orange"])]
+    pair_series = [dict(type="line", name=lbl, color=col, data=ser(rets[a].rolling(win).corr(rets[b]), 2))
+                   for a, b, lbl, col in pair_specs]
+    pair_series[0]["zero"] = True
+    linkage = dict(type="chart", id="linkage", title="Market linkage & correlations", window=730, wide=True,
+                   source="Yahoo Finance · FRED · 60-day rolling, daily changes",
+                   current=dict(name=f"Linkage {link.dropna().iloc[-1]:.1f}% of variance", color=C["purple"]),
+                   info="Top: share of the variance across stocks, 10Y yields, the dollar, gold and oil explained by "
+                        "one common factor (first principal component of the 60-day correlation matrix). High = one "
+                        "macro story is moving everything; low = assets trading on their own drivers. Bottom: the "
+                        "pairwise correlations underneath. Stocks vs yields above zero = yields up with stocks up "
+                        "(growth regime); below zero = rates are the risk.",
+                   panes=[dict(height=150, series=[dict(type="area", name="Linkage % (PC1)", color=C["purple"],
+                                                        data=ser(link, 1))]),
+                          dict(height=220, series=pair_series)])
+    cm = rets.iloc[-win:].corr()
+    cm_y = rets.iloc[-win - 252:-252].corr() if len(rets) > win + 252 else cm
+    heat = dict(type="heatmap", id="corr-matrix", title="Correlation matrix — last 60 days (1y ago in brackets)",
+                labels=cols, values=[[round(float(cm.iloc[i, j]), 2) for j in range(len(cols))] for i in range(len(cols))],
+                prev=[[round(float(cm_y.iloc[i, j]), 2) for j in range(len(cols))] for i in range(len(cols))],
+                source="Yahoo Finance · FRED", info="Correlation of daily changes (yields in bp, others log returns).")
+    return dict(id="cross", num="05", title="Cross-asset regimes & linkage",
+                intro="Equity, rates and dollar states through time, and how tightly the macro complex is moving "
+                      "together.", blocks=[timeline, linkage, heat]), dict(code=code, link=link)
+
+
+def rolling_attr(y, X, win=120, horizon=20):
+    df = pd.concat([y.rename("_y"), X], axis=1).dropna()
+    Y, M = df["_y"].values, df[X.columns].values
+    contrib = np.full(M.shape, np.nan)
+    r2 = np.full(len(df), np.nan)
+    for i in range(win, len(df)):
+        Xi, yi = M[i - win:i], Y[i - win:i]
+        b, *_ = np.linalg.lstsq(Xi, yi, rcond=None)
+        contrib[i] = M[i] * b
+        fit = Xi @ b
+        ss = ((yi - yi.mean()) ** 2).sum()
+        r2[i] = 1 - ((yi - fit) ** 2).sum() / ss if ss > 0 else np.nan
+    contrib = pd.DataFrame(contrib, index=df.index, columns=X.columns)
+    resid = df["_y"] - contrib.sum(axis=1, min_count=1)
+    out = {c: contrib[c].rolling(horizon).sum() for c in X.columns}
+    out["Residual"] = resid.rolling(horizon).sum()
+    total = df["_y"].rolling(horizon).sum()
+    return out, total, pd.Series(r2, index=df.index)
+
+
+def sec_gold(R):
+    gold = R["yf:GC=F"]
+    cf = R["cftc:gold"]
+    mm = (cf.m_money_positions_long_all - cf.m_money_positions_short_all) / cf.open_interest_all * 100
+    m = regime_engine(gold, R["yf:^GVZ"], zscore(mm, 156, 52), is_yield=False)
+    dials, chart = regime_blocks("gold", "Gold", m, up_label="Gold up", down_label="Gold down", up_color=C["green"],
+                                 down_color=C["red"], level_fmt="$", iv_label="GVZ",
+                                 cftc_label="Managed money net gold (z)",
+                                 sources="Yahoo Finance (GC=F, ^GVZ) · CFTC Disaggregated COT")
+    df = bday_align(gold.rename("g"), R["fred:DFII10"].rename("r"), R["yf:DX-Y.NYB"].rename("d")).dropna()
+    y = np.log(df.g).diff() * 100
+    X = pd.DataFrame({"Real yield": df.r.diff() * 100, "Dollar": np.log(df.d).diff() * 100})
+    comps, total, r2 = rolling_attr(y, X)
+    attr = dict(type="chart", id="gold-attr", title="Gold · dollar, real yields and the rest", window=365, wide=True,
+                source="Yahoo Finance · FRED (DFII10) · rolling 120-day regression",
+                info="Top: gold against the 10Y TIPS real yield (inverted, right scale is real yield) and the dollar "
+                     "index. Middle: gold's rolling 20-day return (%) split into what its 120-day sensitivity to real "
+                     "yields and the dollar explains, and the residual — central-bank buying, geopolitics, "
+                     "positioning. Bottom: how much of gold's daily variance the two macro drivers explain (R²).",
+                panes=[dict(height=200, series=[
+                    dict(type="line", name="Gold ($)", color=C["yellow"], data=ser(df.g, 1)),
+                    dict(type="line", name="10Y real yield (inverted)", color=C["blue"], data=ser(df.r, 2),
+                         scale="left", invert=True),
+                ]), dict(height=200, series=[
+                    dict(type="stack", components=[
+                        dict(name="Real yield", color=C["blue"], data=ser(comps["Real yield"], 2)),
+                        dict(name="Dollar", color=C["green"], data=ser(comps["Dollar"], 2)),
+                        dict(name="Residual", color=C["gray"], data=ser(comps["Residual"], 2))]),
+                    dict(type="line", name="Gold 20d return %", color=C["white"], data=ser(total, 2), zero=True)]),
+                    dict(height=90, series=[dict(type="line", name="R² (120d)", color=C["purple"], data=ser(r2, 2))])])
+    return dict(id="gold", num="06", title="Gold",
+                intro="The same three regime angles run on gold, and gold's move split into dollar, real-yield and "
+                      "residual drivers.", blocks=[dials, chart, attr]), m
+
+
+def sec_fx(R):
+    us5, us10 = R["fred:DGS5"], R["fred:DGS10"]
+    boe = R["boe"]
+    jg = R["jgb"]
+    legs = {
+        "EURUSD": dict(spot=R["yf:EURUSD=X"], f5=R["bbk:5"], f10=R["bbk:10"], sign=1, label="DE minus US",
+                       src="Yahoo Finance · Bundesbank (Bund yields) · FRED"),
+        "USDJPY": dict(spot=R["yf:JPY=X"], f5=jg["5Y"], f10=jg["10Y"], sign=-1, label="US minus JP",
+                       src="Yahoo Finance · Japan MoF (JGB yields) · FRED"),
+        "GBPUSD": dict(spot=R["yf:GBPUSD=X"], f5=boe["IUDSNZC"], f10=boe["IUDMNZC"], sign=1, label="UK minus US",
+                       src="Yahoo Finance · Bank of England (gilt zero-coupon yields) · FRED"),
+    }
+    blocks = []
+    for pair, L in legs.items():
+        df = bday_align(L["spot"].rename("s"), L["f5"].rename("f5"), L["f10"].rename("f10"), us5.rename("u5"),
+                        us10.rename("u10")).dropna()
+        d5 = (df.f5 - df.u5) * L["sign"]
+        d10 = (df.f10 - df.u10) * L["sign"]
+        y = np.log(df.s).diff() * 100
+        X = pd.DataFrame({"5Y differential": d5.diff() * 100, "Curve (10Y−5Y) differential": (d10 - d5).diff() * 100})
+        comps, total, r2 = rolling_attr(y, X)
+        corr = y.rolling(60).corr(d5.diff())
+        diff_series = [dict(type="line", name=f"5Y diff ({L['label']})", color=C["orange"], data=ser(d5, 3)),
+                       dict(type="line", name=f"10Y diff ({L['label']})", color=C["purple"], data=ser(d10, 3))]
+        if pair == "GBPUSD":
+            uk_real = boe["IUDMNZC"] - boe["IUDMIZC"]
+            dd = bday_align(uk_real.rename("uk"), R["fred:DFII10"].rename("us")).dropna()
+            diff_series.append(dict(type="line", name="10Y real diff (UK minus US)", color=C["cyan"],
+                                    data=ser(dd.uk - dd.us, 3)))
+        blocks.append(dict(
+            type="chart", id=f"fx-{pair.lower()}", title=f"{pair} · rate differential model", window=365, wide=True,
+            source=L["src"] + " · rolling 120-day regression",
+            current=dict(name=f"60d corr with 5Y diff {corr.dropna().iloc[-1]:+.2f} · R² {r2.dropna().iloc[-1]:.2f}",
+                         color=C["orange"]),
+            info=f"Top: spot. Middle: 5Y and 10Y yield differentials ({L['label']}, %), signed so that a rising "
+                 "differential should lift the pair. Bottom: the pair's rolling 20-day return (%) split into what "
+                 "the front-end differential, the curve differential and everything else explain, using 120-day "
+                 "rolling sensitivities. 5Y is used as the front tenor because it is the shortest free daily UK "
+                 "gilt series, keeping all pairs comparable.",
+            panes=[dict(height=170, series=[dict(type="line", name=pair, color=C["white"], data=ser(df.s, 4))]),
+                   dict(height=140, series=diff_series),
+                   dict(height=170, series=[
+                       dict(type="stack", components=[
+                           dict(name="5Y diff", color=C["orange"], data=ser(comps["5Y differential"], 2)),
+                           dict(name="Curve diff", color=C["purple"], data=ser(comps["Curve (10Y−5Y) differential"], 2)),
+                           dict(name="Residual", color=C["gray"], data=ser(comps["Residual"], 2))]),
+                       dict(type="line", name="20d return %", color=C["white"], data=ser(total, 2), zero=True)])]))
+
+    # AUDUSD: no free daily Australian yields -> commodity-FX model
+    df = bday_align(R["yf:AUDUSD=X"].rename("s"), us5.rename("u5"), R["yf:HG=F"].rename("cu"),
+                    R["yf:^GSPC"].rename("spx")).dropna()
+    y = np.log(df.s).diff() * 100
+    X = pd.DataFrame({"US 5Y": df.u5.diff() * 100, "Copper": np.log(df.cu).diff() * 100,
+                      "S&P 500": np.log(df.spx).diff() * 100})
+    comps, total, r2 = rolling_attr(y, X)
+    blocks.append(dict(
+        type="chart", id="fx-audusd", title="AUDUSD · commodity-FX model", window=365, wide=True,
+        source="Yahoo Finance (AUDUSD=X, HG=F, ^GSPC) · FRED (DGS5) · rolling 120-day regression",
+        current=dict(name=f"R² {r2.dropna().iloc[-1]:.2f}", color=C["teal"]),
+        info="Australian government bond yields are not available daily for free, so AUD is modelled as the "
+             "commodity / risk currency it trades as: its rolling 20-day return split into US 5Y yields, copper "
+             "and equities, with 120-day rolling sensitivities.",
+        panes=[dict(height=170, series=[dict(type="line", name="AUDUSD", color=C["white"], data=ser(df.s, 4)),
+                                         dict(type="line", name="Copper", color=C["orange"], data=ser(df.cu, 3),
+                                              scale="left")]),
+               dict(height=170, series=[
+                   dict(type="stack", components=[
+                       dict(name="US 5Y", color=C["red"], data=ser(comps["US 5Y"], 2)),
+                       dict(name="Copper", color=C["orange"], data=ser(comps["Copper"], 2)),
+                       dict(name="S&P 500", color=C["green"], data=ser(comps["S&P 500"], 2)),
+                       dict(name="Residual", color=C["gray"], data=ser(comps["Residual"], 2))]),
+                   dict(type="line", name="20d return %", color=C["white"], data=ser(total, 2), zero=True)])]))
+    return dict(id="fx", num="07", title="FX · rate differentials",
+                intro="Each pair against its yield differentials, with the recent move attributed to the front end, "
+                      "the curve and everything else.", blocks=blocks)
+
+
+def summary(rates_m, curve_codes, cross, gold_m, R):
+    items = []
+
+    def st(sig, on, off, on_c, off_c):
+        v = sig.dropna().iloc[-1]
+        return (on, on_c) if v > 0 else (off, off_c)
+
+    y10 = R["fred:DGS10"]
+    ch = chg_at(y10, 7)
+    items.append(dict(label="US 10Y", value=f"{y10.iloc[-1]:.3f}%", sub=f"{ch * 100:+.0f}bp 1w" if ch is not None else "",
+                      href="#rates-regime"))
+    for name, m, up, dn, uc, dc in [("10Y regime", rates_m, "Yields up", "Yields down", C["red"], C["green"]),
+                                    ("Gold regime", gold_m, "Gold up", "Gold down", C["green"], C["red"])]:
+        if m is None:
+            continue
+        v, vc = st(m["vol"], "Vol expanding", "Vol contracting", C["yellow"], C["blue"])
+        d, dc_ = st(m["dir"], up, dn, uc, dc)
+        aligned = (m["vol"].dropna().iloc[-1] > 0) and (m["pos"].dropna().iloc[-1] > 0)
+        items.append(dict(label=name, value=d, color=dc_, sub=v + (" · all three aligned" if aligned else ""),
+                          href="#rates-regime" if name.startswith("10Y") else "#gold"))
+    if curve_codes:
+        c = int(curve_codes[("n", 2, 10)].dropna().iloc[-1])
+        items.append(dict(label="2s10s regime", value=CURVE_REG[c], color=CURVE_COL[c],
+                          sub=f"{run_length(curve_codes[('n', 2, 10)])}d in regime", href="#curve"))
+    if cross:
+        c = int(cross["code"].dropna().iloc[-1])
+        items.append(dict(label="Cross-asset", value=XREG[c], color=XCOL[c],
+                          sub=f"Linkage {cross['link'].dropna().iloc[-1]:.0f}% of variance", href="#cross"))
+    be = R["fred:DGS10"] - R["fred:DFII10"]
+    be = be.dropna()
+    items.append(dict(label="10Y breakeven", value=f"{be.iloc[-1]:.2f}%",
+                      sub=f"real {R['fred:DFII10'].iloc[-1]:.2f}%", href="#decomp"))
+    return dict(type="cards", id="tape", items=items)
+
+
+# ----------------------------------------------------------------------------
+def main():
+    t0 = time.time()
+    old = json.loads(OUT.read_text(encoding="utf-8")) if OUT.exists() else {}
+    old_secs = {s["id"]: s for s in old.get("sections", [])}
+    print("Fetching…")
+    R, errors = fetch_all()
+    print(f"  fetched {len(R)} series in {time.time() - t0:.0f}s ({len(errors)} errors)")
+
+    sections, stale = [], []
+    ctx = {}
+
+    def build(sec_id, fn, *args):
+        try:
+            out = fn(*args)
+            sec, extra = (out if isinstance(out, tuple) else (out, None))
+            sections.append(sec)
+            return extra
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+            stale.append(sec_id)
+            if sec_id in old_secs:
+                s = dict(old_secs[sec_id])
+                s["stale"] = True
+                sections.append(s)
+            return None
+
+    ctx["rates"] = build("rates-regime", sec_rates_regime, R)
+    build("policy", sec_policy, R)
+    build("decomp", sec_decomp, R)
+    ctx["curve"] = build("curve", sec_curve, R)
+    ctx["cross"] = build("cross", sec_cross, R, R.get("fred:DGS10"))
+    ctx["gold"] = build("gold", sec_gold, R)
+    build("fx", sec_fx, R)
+
+    try:
+        tape = summary(ctx["rates"], ctx["curve"], ctx["cross"], ctx["gold"], R)
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+        tape = None
+
+    if not [s for s in sections if not s.get("stale")]:
+        print("Every section failed — keeping the previous data.json", file=sys.stderr)
+        sys.exit(1)
+
+    order = ["rates-regime", "policy", "decomp", "curve", "cross", "gold", "fx"]
+    sections.sort(key=lambda s: order.index(s["id"]))
+    now = dt.datetime.now(dt.timezone.utc)
+    data = dict(
+        updated=now.strftime("%Y-%m-%dT%H:%MZ"),
+        data_to=last_date(R["fred:DGS10"]) if "fred:DGS10" in R else old.get("data_to"),
+        tape=tape, sections=sections, stale=stale,
+        failed_sources=sorted(k for k in errors if not k.startswith("zq:")),
+    )
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(json.dumps(data, separators=(",", ":"), allow_nan=False), encoding="utf-8")
+    print(f"Wrote {OUT} ({OUT.stat().st_size / 1e6:.2f} MB) in {time.time() - t0:.0f}s; stale: {stale or 'none'}")
+
+
+if __name__ == "__main__":
+    main()

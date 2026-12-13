@@ -1,0 +1,431 @@
+/* Macro Flows Monitor — renders public/data.json.
+   Time-series charts use TradingView Lightweight Charts v5 (drag to pan, zoom, synced panes). */
+(() => {
+  "use strict";
+  const LC = window.LightweightCharts;
+  const DAY = 86400;
+  const el = (tag, attrs = {}, ...kids) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null) continue;
+      if (k === "class") n.className = v;
+      else if (k === "style") n.style.cssText = v;
+      else if (k === "html") n.innerHTML = v;
+      else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v);
+    }
+    for (const c of kids.flat()) if (c != null) n.append(c.nodeType ? c : document.createTextNode(String(c)));
+    return n;
+  };
+  const fmtNum = (v, d = 2) => (v == null || !isFinite(v) ? "–" : Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const sgn = (v, d = 0, unit = "") => (v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + fmtNum(Math.abs(v), d) + unit);
+  const dayStr = (t) => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  const alpha = (hex, a) => hex + Math.round(a * 255).toString(16).padStart(2, "0");
+  const decimalsOf = (data) => {
+    let d = 0;
+    for (let i = Math.max(0, data.length - 30); i < data.length; i++) {
+      const s = String(data[i][1]); const p = s.indexOf(".");
+      if (p >= 0) d = Math.max(d, s.length - p - 1);
+    }
+    return Math.min(d, 4);
+  };
+
+  // ---------------------------------------------------------------- card shell
+  function card(b, extraHead) {
+    const c = el("div", { class: "card" + (b.wide ? " wide" : ""), id: b.id });
+    const info = b.info ? el("div", { class: "info", hidden: "" }, b.info) : null;
+    const btn = b.info ? el("button", { class: "info-btn", type: "button", "aria-expanded": "false", title: "What this shows",
+      onclick: (e) => { const open = info.hidden; info.hidden = !open; e.currentTarget.setAttribute("aria-expanded", String(open)); } }, "i") : null;
+    const left = el("div", { class: "head-l" }, b.title ? el("h3", {}, b.title) : null,
+      b.current ? el("span", { class: "pill", style: `--c:${b.current.color}` }, b.current.name + (b.current.days != null ? ` · ${b.current.days}d` : "")) : null,
+      extraHead || null);
+    c.append(el("div", { class: "head" }, left, btn));
+    if (info) c.append(info);
+    return c;
+  }
+  const source = (b) => (b.source ? el("div", { class: "src" }, "Source: " + b.source) : null);
+
+  // ---------------------------------------------------------------- time-series chart
+  const charts = [];
+  function chartBlock(b) {
+    const c = card(b);
+    const legend = el("div", { class: "legend" });
+    const wrap = el("div", { class: "chartwrap" });
+    const box = el("div", { class: "chartbox" });
+    const total = b.panes.reduce((a, p) => a + (p.height || 200), 0);
+    box.style.height = total + "px";
+    wrap.append(box, el("div", { class: "hint" }, "drag · click+scroll to zoom · double-click to reset"));
+    c.append(legend, wrap);
+    const src = source(b); if (src) c.append(src);
+
+    const chart = LC.createChart(box, {
+      autoSize: true,
+      layout: { background: { type: "solid", color: "transparent" }, textColor: "#8a94a0", fontFamily: "JetBrains Mono, Consolas, monospace", fontSize: 11,
+        panes: { separatorColor: "#1d2229", separatorHoverColor: "#4c9aff55", enableResize: true },
+        attributionLogo: true },
+      grid: { vertLines: { color: "#0e1115" }, horzLines: { color: "#0e1115" } },
+      rightPriceScale: { borderColor: "#1d2229" },
+      leftPriceScale: { borderColor: "#1d2229", visible: false },
+      timeScale: { borderColor: "#1d2229", rightOffset: 3, minBarSpacing: 0.05 },
+      crosshair: { mode: 0 },
+      handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+      handleScale: { mouseWheel: false, pinch: true, axisPressedMouseMove: { time: true, price: true }, axisDoubleClickReset: true },
+    });
+
+    // Wheel zoom only after the user clicks into the chart, so the page still scrolls normally.
+    box.addEventListener("mousedown", () => chart.applyOptions({ handleScale: { mouseWheel: true } }));
+    box.addEventListener("mouseleave", () => chart.applyOptions({ handleScale: { mouseWheel: false } }));
+
+    const legendItems = []; // {name,color,kind,lookup(time)->string}
+    let lastTime = 0;
+    let usesLeftByPane = {};
+
+    b.panes.forEach((pane, pi) => {
+      pane.series.forEach((s) => {
+        if (s.type === "band") {
+          const ser = chart.addSeries(LC.HistogramSeries, {
+            priceScaleId: "band" + pi, lastValueVisible: false, priceLineVisible: false, base: 0,
+            autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 1 } }),
+            crosshairMarkerVisible: false,
+          }, pi);
+          ser.priceScale().applyOptions({ scaleMargins: { top: 0, bottom: 0 }, visible: false });
+          const cols = s.colors.map((x) => alpha(x, 0.36));
+          ser.setData(s.data.map(([d, v]) => ({ time: d * DAY, value: 1, color: cols[v] })));
+          const map = new Map(s.data.map(([d, v]) => [d * DAY, v]));
+          lastTime = Math.max(lastTime, s.data.length ? s.data[s.data.length - 1][0] * DAY : 0);
+          const key = JSON.stringify([s.labels, s.data.slice(-10)]);
+          if (!legendItems.some((x) => x.key === key))
+            legendItems.push({ kind: "band", key, prefix: pane.title || "", labels: s.labels, colors: s.colors, lookup: (t) => map.get(t), last: s.data.length ? s.data[s.data.length - 1][1] : null });
+          return;
+        }
+        if (s.type === "stack") {
+          const n = s.components.length;
+          const maps = s.components.map((cpt) => new Map(cpt.data.map(([d, v]) => [d, v])));
+          const days = [...new Set(s.components.flatMap((cpt) => cpt.data.map((x) => x[0])))].sort((a, b) => a - b);
+          // Draw cumulative layers outermost first so inner layers paint over them.
+          for (const sign of [1, -1]) {
+            for (let k = n - 1; k >= 0; k--) {
+              const ser = chart.addSeries(LC.HistogramSeries, { lastValueVisible: false, priceLineVisible: false, base: 0,
+                priceFormat: { type: "price", precision: 2, minMove: 0.01 } }, pi);
+              const data = [];
+              for (const d of days) {
+                let cum = 0;
+                for (let j = 0; j <= k; j++) { const v = maps[j].get(d); if (v != null && Math.sign(v) === sign) cum += v; }
+                data.push({ time: d * DAY, value: cum, color: alpha(s.components[k].color, 0.85) });
+              }
+              ser.setData(data);
+            }
+          }
+          s.components.forEach((cpt, j) => legendItems.push({ kind: "box", name: cpt.name, color: cpt.color, dec: 2,
+            lookup: (t) => maps[j].get(t / DAY), last: cpt.data.length ? cpt.data[cpt.data.length - 1][1] : null }));
+          if (days.length) lastTime = Math.max(lastTime, days[days.length - 1] * DAY);
+          return;
+        }
+        const scale = s.scale === "left" ? "left" : "right";
+        if (scale === "left") usesLeftByPane[pi] = true;
+        const dec = decimalsOf(s.data);
+        const common = { color: s.color, lineWidth: s.width || 1.6, priceScaleId: scale, lastValueVisible: true,
+          priceLineVisible: false, priceFormat: { type: "price", precision: dec, minMove: Math.pow(10, -dec) },
+          title: "" };
+        let ser;
+        if (s.type === "area") ser = chart.addSeries(LC.AreaSeries, { ...common, lineColor: s.color, topColor: alpha(s.color, 0.35), bottomColor: alpha(s.color, 0.02) }, pi);
+        else ser = chart.addSeries(LC.LineSeries, { ...common, lineType: s.step ? 1 : 0, lineStyle: s.dash ? 2 : 0 }, pi);
+        ser.setData(s.data.map(([d, v]) => ({ time: d * DAY, value: v })));
+        if (s.invert) ser.priceScale().applyOptions({ invertScale: true });
+        if (s.zero) ser.createPriceLine({ price: 0, color: "#5c6878", lineWidth: 1, lineStyle: 2, axisLabelVisible: false });
+        const map = new Map(s.data.map(([d, v]) => [d * DAY, v]));
+        if (s.data.length) lastTime = Math.max(lastTime, s.data[s.data.length - 1][0] * DAY);
+        legendItems.push({ kind: "line", name: s.name + (s.invert ? " ⇅" : ""), color: s.color, dec, lookup: (t) => map.get(t),
+          last: s.data.length ? s.data[s.data.length - 1][1] : null });
+      });
+    });
+    if (Object.keys(usesLeftByPane).length) chart.applyOptions({ leftPriceScale: { visible: true } });
+    // pane heights + titles
+    const panesApi = chart.panes();
+    const titles = [];
+    let top = 0;
+    b.panes.forEach((p, i) => {
+      if (panesApi[i] && p.height) panesApi[i].setHeight(p.height);
+      if (p.title) { const t = el("div", { class: "pane-title", style: `top:${top + 4}px` }, p.title); titles.push([i, t]); wrap.append(t); }
+      top += p.height || 200;
+    });
+    // snap titles to the real pane positions once the chart has laid out
+    const placeTitles = () => titles.forEach(([i, t]) => {
+      try { const h = chart.panes()[i].getHTMLElement(); if (h) t.style.top = (h.getBoundingClientRect().top - box.getBoundingClientRect().top + 4) + "px"; } catch (e) { /* keep estimate */ }
+    });
+    setTimeout(placeTitles, 50);
+    new ResizeObserver(placeTitles).observe(box);
+
+    const renderLegend = (t) => {
+      legend.innerHTML = "";
+      legend.append(el("span", { class: "date" }, t ? dayStr(t) : "latest"));
+      for (const it of legendItems) {
+        const v = t ? it.lookup(t) : it.last;
+        if (it.kind === "band") {
+          if (v == null) continue;
+          legend.append(el("span", { class: "it" }, el("span", { class: "sw box", style: `--c:${it.colors[v]}` }), it.prefix && legendItems.filter((x) => x.kind === "band").length > 1 ? it.prefix : null, el("b", {}, it.labels[v])));
+        } else {
+          legend.append(el("span", { class: "it" }, el("span", { class: "sw" + (it.kind === "box" ? " box" : ""), style: `--c:${it.color}` }),
+            it.name, el("b", {}, v == null ? "–" : fmtNum(v, it.dec))));
+        }
+      }
+    };
+    renderLegend(null);
+    chart.subscribeCrosshairMove((p) => renderLegend(p && p.time ? p.time : null));
+
+    const reset = () => {
+      const from = lastTime - (b.window || 365) * DAY;
+      try { chart.timeScale().setVisibleRange({ from, to: lastTime }); } catch (e) { console.warn("range", b.id, e.message); }
+    };
+    box.addEventListener("dblclick", reset);
+    requestAnimationFrame(reset);
+    charts.push(chart);
+    return c;
+  }
+
+  // ---------------------------------------------------------------- dials
+  function gauge(pct, color) {
+    const r = 52, cx = 65, cy = 66;
+    const a = Math.PI * (1 - Math.max(0, Math.min(100, pct)) / 100);
+    const x = cx + r * Math.cos(a), y = cy - r * Math.sin(a);
+    const large = 0;
+    return `<svg viewBox="0 0 130 74" aria-hidden="true">
+      <path d="M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}" fill="none" stroke="#1d2229" stroke-width="9" stroke-linecap="round"/>
+      <path d="M ${cx - r} ${cy} A ${r} ${r} 0 ${large} 1 ${x.toFixed(1)} ${y.toFixed(1)}" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round"/>
+      <text x="${cx}" y="${cy - 8}" text-anchor="middle" style="font-size:20px;font-weight:650;fill:#e6edf3">${pct}%</text></svg>`;
+  }
+  function dialsBlock(b) {
+    const c = el("div", { class: "card wide", id: b.id });
+    const lv = b.level;
+    const val = lv.fmt === "$" ? "$" + fmtNum(lv.value, 1) : fmtNum(lv.value, 3) + "%";
+    const g = el("div", { class: "dials" },
+      el("div", { class: "lvl" }, el("div", { class: "l" }, lv.name), el("div", { class: "big" }, val),
+        el("div", { class: "l" }, "as of " + lv.asof), el("div", { class: "note" }, b.note)),
+      ...b.items.map((it) => el("div", { class: "dial", style: `--c:${it.color}` },
+        el("div", { class: "t" }, it.title), el("div", { html: gauge(it.strength, it.color) }),
+        el("div", { class: "st" }, it.state), el("div", { class: "meta" }, `impulse ${sgn(it.value, 2)} · ${it.days}d in regime`))));
+    c.append(g);
+    return c;
+  }
+
+  // ---------------------------------------------------------------- fedwatch table
+  function fedwatchBlock(b) {
+    const c = card({ ...b, wide: true });
+    const head = el("tr", {}, el("th", { class: "lft" }, "Meeting"),
+      ...b.buckets.map((k) => el("th", { class: k.now ? "now" : "" }, k.label, k.now ? el("span", { class: "s" }, "(now)") : null)));
+    const rows = b.rows.map((r) => {
+      const max = Math.max(...Object.values(r.dist));
+      return el("tr", {}, el("td", { class: "lft" }, r.meeting, el("span", { class: "s" }, `${r.contract} @ ${fmtNum(r.price, 3)} · rate after ${fmtNum(r.rate_after, 3)}%`)),
+        ...b.buckets.map((k) => {
+          const p = r.dist[String(k.step)];
+          if (p == null || p < 0.05) return el("td", { style: "color:#5c6878" }, "–");
+          const a = 0.12 + 0.6 * (p / 100);
+          return el("td", { style: `background:${p === max ? "rgba(76,154,255," + a + ")" : "rgba(76,154,255," + a * 0.6 + ")"};color:#e6edf3;${p === max ? "font-weight:650" : ""}` }, fmtNum(p, 1) + "%");
+        }));
+    });
+    c.append(el("div", { class: "tblwrap" }, el("table", { class: "t" }, el("thead", {}, head), el("tbody", {}, rows))));
+    c.append(el("div", { class: "src", style: "color:#8b98a8" }, b.note));
+    c.append(source(b));
+    return c;
+  }
+
+  // ---------------------------------------------------------------- SVG helpers
+  const NS = "http://www.w3.org/2000/svg";
+  const svgEl = (tag, attrs = {}, text) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); if (text != null) n.textContent = text; return n; };
+  function niceTicks(min, max, n = 5) {
+    const span = max - min || 1; const step0 = span / n; const mag = Math.pow(10, Math.floor(Math.log10(step0)));
+    const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= n) || mag * 10;
+    const out = []; for (let v = Math.ceil(min / step) * step; v <= max + 1e-9; v += step) out.push(+v.toFixed(6)); return out;
+  }
+  function toggles(keys, active, onPick) {
+    const t = el("div", { class: "toggles" });
+    keys.forEach((k) => t.append(el("button", { type: "button", class: k === active ? "on" : "", onclick: (e) => {
+      t.querySelectorAll("button").forEach((x) => x.classList.remove("on")); e.currentTarget.classList.add("on"); onPick(k);
+    } }, k)));
+    return t;
+  }
+
+  // ---------------------------------------------------------------- strip (policy path bars)
+  function stripBlock(b) {
+    let win = b.default;
+    const holder = el("div");
+    const c = card(b, toggles(Object.keys(b.before), win, (k) => { win = k; draw(); }));
+    c.append(holder, source(b));
+    function draw() {
+      holder.innerHTML = "";
+      const W = 640, H = 250, L = 36, B = 40, T = 26;
+      const before = b.before[win];
+      const vals = [...b.now, ...before].filter((v) => v != null);
+      const lo = Math.min(...vals) - 0.1, hi = Math.max(...vals) + 0.05;
+      const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+      const n = b.categories.length, bw = (W - L - 6) / n;
+      const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%" });
+      niceTicks(lo, hi, 4).forEach((t) => { svg.append(svgEl("line", { x1: L, x2: W, y1: y(t), y2: y(t), class: "ax" })); svg.append(svgEl("text", { x: L - 4, y: y(t) + 3, "text-anchor": "end" }, t.toFixed(2))); });
+      b.categories.forEach((cat, i) => {
+        const x = L + i * bw + bw * 0.15, w = bw * 0.7;
+        const p = before[i], v = b.now[i];
+        if (p != null) svg.append(svgEl("rect", { x: x - 2, y: y(p), width: w + 4, height: H - B - y(p), fill: "#4c9aff", opacity: 0.18, rx: 2 }));
+        if (v != null) {
+          svg.append(svgEl("rect", { x, y: y(v), width: w, height: H - B - y(v), fill: "#4c9aff", opacity: 0.85, rx: 2 }));
+          svg.append(svgEl("text", { x: x + w / 2, y: y(Math.max(v, p ?? v)) - 14, "text-anchor": "middle", style: "fill:#e6edf3;font-size:10.5px" }, v.toFixed(2)));
+          if (p != null) { const d = Math.round((v - p) * 100); svg.append(svgEl("text", { x: x + w / 2, y: y(Math.max(v, p)) - 3, "text-anchor": "middle", style: `font-size:10px;fill:${d > 0 ? "#ff5c5c" : d < 0 ? "#2ecc71" : "#8b98a8"}` }, (d > 0 ? "+" : "") + d + "bp")); }
+        }
+        svg.append(svgEl("text", { x: x + w / 2, y: H - B + 14, "text-anchor": "middle" }, cat));
+      });
+      holder.append(svg);
+    }
+    draw();
+    return c;
+  }
+
+  // ---------------------------------------------------------------- xlines (curve shapes)
+  function xlinesBlock(b) {
+    const c = card(b);
+    const W = 640, H = 270, L = 40, B = 26, T = 10, R = 10;
+    const all = b.lines.flatMap((l) => l.values);
+    const lo = Math.min(...all) - 0.2, hi = Math.max(...all) + 0.2;
+    const n = b.categories.length;
+    const x = (i) => L + (W - L - R) * (i / (n - 1));
+    const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%" });
+    niceTicks(lo, hi, 5).forEach((t) => { svg.append(svgEl("line", { x1: L, x2: W - R, y1: y(t), y2: y(t), class: "ax" })); svg.append(svgEl("text", { x: L - 5, y: y(t) + 3, "text-anchor": "end" }, t.toFixed(1))); });
+    b.categories.forEach((cat, i) => svg.append(svgEl("text", { x: x(i), y: H - 8, "text-anchor": "middle" }, cat)));
+    b.lines.forEach((l) => {
+      svg.append(svgEl("polyline", { points: l.values.map((v, i) => `${x(i)},${y(v)}`).join(" "), fill: "none", stroke: l.color, "stroke-width": l.dash ? 1.3 : 2.2, "stroke-dasharray": l.dash ? "4 4" : "", opacity: l.dash ? 0.6 : 1 }));
+      if (!l.dash) l.values.forEach((v, i) => { svg.append(svgEl("circle", { cx: x(i), cy: y(v), r: 3, fill: l.color })); svg.append(svgEl("text", { x: x(i), y: y(v) - 7, "text-anchor": "middle", style: `fill:${l.color};font-size:10px` }, v.toFixed(2))); });
+    });
+    const lg = el("div", { class: "legend" }, el("span", { class: "date" }, "as of " + b.asof),
+      ...b.lines.filter((l) => !l.dash).map((l) => el("span", { class: "it" }, el("span", { class: "sw", style: `--c:${l.color}` }), l.name)),
+      el("span", { class: "it" }, "dashed = 1 month ago"));
+    c.append(lg, svg, source(b));
+    return c;
+  }
+
+  // ---------------------------------------------------------------- decomposition bars
+  function decompBlock(b) {
+    let win = b.default;
+    const holder = el("div");
+    const c = card(b, toggles(Object.keys(b.windows), win, (k) => { win = k; draw(); }));
+    const lg = el("div", { class: "legend" },
+      el("span", { class: "it" }, el("span", { class: "sw box", style: "--c:#4c9aff" }), "Δ real"),
+      el("span", { class: "it" }, el("span", { class: "sw box", style: "--c:#ff9f43" }), "Δ breakeven"),
+      el("span", { class: "it" }, el("span", { class: "sw box", style: "--c:#e6edf3;border-radius:50%" }), "Δ nominal"));
+    c.append(lg, holder, source(b));
+    function draw() {
+      holder.innerHTML = "";
+      const d = b.windows[win];
+      const W = 640, H = 270, L = 40, B = 26, T = 18;
+      const pos = d.real.map((r, i) => Math.max(r, 0) + Math.max(d.be[i], 0));
+      const neg = d.real.map((r, i) => Math.min(r, 0) + Math.min(d.be[i], 0));
+      let lo = Math.min(0, ...neg, ...d.nom), hi = Math.max(0, ...pos, ...d.nom);
+      const pad = (hi - lo) * 0.12 || 5; lo -= pad; hi += pad;
+      const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+      const n = b.categories.length, bw = (W - L - 10) / n;
+      const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%" });
+      niceTicks(lo, hi, 5).forEach((t) => { svg.append(svgEl("line", { x1: L, x2: W, y1: y(t), y2: y(t), class: "ax", "stroke-width": t === 0 ? 1.5 : 1 })); svg.append(svgEl("text", { x: L - 5, y: y(t) + 3, "text-anchor": "end" }, t)); });
+      b.categories.forEach((cat, i) => {
+        const x = L + i * bw + bw * 0.25, w = bw * 0.5;
+        let up = 0, dn = 0;
+        [[d.real[i], "#4c9aff"], [d.be[i], "#ff9f43"]].forEach(([v, col]) => {
+          if (v >= 0) { svg.append(svgEl("rect", { x, y: y(up + v), width: w, height: Math.max(0.5, y(up) - y(up + v)), fill: col, rx: 1.5 })); up += v; }
+          else { svg.append(svgEl("rect", { x, y: y(dn), width: w, height: Math.max(0.5, y(dn + v) - y(dn)), fill: col, rx: 1.5 })); dn += v; }
+        });
+        svg.append(svgEl("circle", { cx: x + w / 2, cy: y(d.nom[i]), r: 4.5, fill: "#e6edf3", stroke: "#0b0f14", "stroke-width": 1.5 }));
+        svg.append(svgEl("text", { x: x + w / 2, y: y(Math.max(up, d.nom[i])) - 8, "text-anchor": "middle", style: "fill:#e6edf3;font-size:10.5px" }, (d.nom[i] > 0 ? "+" : "") + d.nom[i]));
+        svg.append(svgEl("text", { x: x + w / 2, y: H - 8, "text-anchor": "middle" }, cat));
+      });
+      holder.append(svg);
+    }
+    draw();
+    return c;
+  }
+
+  // ---------------------------------------------------------------- matrix / transitions / heatmap
+  function matrixBlock(b) {
+    const c = card(b);
+    const head = el("tr", {}, el("th", { class: "lft" }, "Curve"), ...b.cols.map((k) => el("th", {}, k)));
+    const rows = b.rows.map((r) => el("tr", {}, el("td", { class: "lft" }, r.name), ...b.cols.map((k) => {
+      const x = r.cells[k];
+      if (!x) return el("td", { class: "na" }, "–");
+      return el("td", { class: "cell", style: `background:${x.color}` }, x.regime, el("span", { class: "s" }, `${sgn(x.spread, 0)}bp · ${x.days}d`));
+    })));
+    c.append(el("div", { class: "tblwrap" }, el("table", { class: "t mx", style: "border-collapse:separate;border-spacing:3px" }, el("thead", {}, head), el("tbody", {}, rows))));
+    c.append(el("div", { class: "swatches" }, ...b.legend.map((l) => el("span", {}, el("i", { style: `--c:${l.color}` }), l.name))));
+    c.append(source(b));
+    return c;
+  }
+  function transitionsBlock(b) {
+    const c = card({ ...b, current: { name: b.current, color: b.color, days: b.days } });
+    c.append(el("div", { class: "tr-head" },
+      el("div", {}, el("b", {}, b.median_run != null ? b.median_run + "d" : "–"), "median length of this regime"),
+      el("div", {}, el("b", {}, sgn(b.avg_fwd, 1, "bp")), "avg 2s10s change over next 20d"),
+      el("div", {}, el("b", {}, b.samples), "past days in this regime")));
+    const max = Math.max(...b.probs.map((p) => p.p));
+    c.append(el("div", { class: "bars" }, el("div", { style: "color:#8b98a8;font-size:12px;margin-bottom:4px" }, "Regime in place 20 business days later"),
+      ...b.probs.map((p) => el("div", { class: "row" }, el("span", {}, p.name),
+        el("div", { class: "track" }, el("div", { class: "bar", style: `--c:${p.color};width:${(p.p / max) * 100}%` })), el("b", { style: "text-align:right" }, fmtNum(p.p, 0) + "%")))));
+    c.append(el("div", { class: "trigger", style: `--c:${b.color}` }, b.trigger));
+    c.append(source(b));
+    return c;
+  }
+  function heatmapBlock(b) {
+    const c = card(b);
+    const col = (v) => v >= 0 ? `rgba(46,204,113,${Math.abs(v) * 0.75})` : `rgba(255,92,92,${Math.abs(v) * 0.75})`;
+    const head = el("tr", {}, el("th", {}), ...b.labels.map((l) => el("th", {}, l)));
+    const rows = b.labels.map((l, i) => el("tr", {}, el("td", { class: "lft" }, l), ...b.labels.map((_, j) => i === j ? el("td", { style: "color:#5c6878" }, "—") :
+      el("td", { style: `background:${col(b.values[i][j])};color:#e6edf3` }, fmtNum(b.values[i][j], 2), el("span", { class: "s" }, `(${fmtNum(b.prev[i][j], 2)})`)))));
+    c.append(el("div", { class: "tblwrap" }, el("table", { class: "t", style: "border-collapse:separate;border-spacing:2px" }, el("thead", {}, head), el("tbody", {}, rows))));
+    c.append(source(b));
+    return c;
+  }
+
+  // ---------------------------------------------------------------- page
+  const ACCENT = { "rates-regime": "#3b8cff", policy: "#ff8a1f", decomp: "#1fd1ff", curve: "#ffc93c",
+    cross: "#b07cff", gold: "#e8c547", fx: "#ff4d7a" };
+  const RENDER = { chart: chartBlock, dials: dialsBlock, fedwatch: fedwatchBlock, strip: stripBlock, xlines: xlinesBlock,
+    decomp: decompBlock, matrix: matrixBlock, transitions: transitionsBlock, heatmap: heatmapBlock,
+    note: (b) => el("div", { class: "note-card" }, b.text) };
+
+  function render(data) {
+    const upd = new Date(data.updated.replace("Z", ":00Z"));
+    const status = document.getElementById("updated");
+    status.innerHTML = "";
+    status.append(`Data to ${dayStr(Date.parse(data.data_to) / 1000)} · rebuilt ${upd.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" })}`);
+    if (data.failed_sources && data.failed_sources.length) status.append(el("span", { class: "stale", title: data.failed_sources.join(", ") }, ` · ${data.failed_sources.length} feed(s) unavailable this run`));
+
+    const tabs = document.getElementById("tabs");
+    const main = document.getElementById("main");
+    const tape = document.getElementById("tape");
+    if (data.tape) data.tape.items.forEach((it) => tape.append(el("a", { class: "tcard", href: it.href, style: it.color ? `--c:${it.color}` : "" },
+      el("div", { class: "l" }, it.label), el("div", { class: "v" }, it.value), el("div", { class: "s" }, it.sub))));
+
+    for (const s of data.sections) {
+      const acc = ACCENT[s.id] || "#3b8cff";
+      tabs.append(el("a", { href: "#" + s.id, style: `--c:${acc}` }, el("span", { class: "n" }, s.num), s.title));
+      const sec = el("section", { class: "section", id: s.id, style: `--sec:${acc}` },
+        el("div", { class: "kicker" }, `Section ${s.num}`),
+        el("header", {}, el("h2", {}, el("span", { class: "n" }, s.num), s.title), s.stale ? el("span", { class: "stale-tag" }, "showing last good data — a source failed this run") : null),
+        el("p", { class: "intro" }, s.intro));
+      const grid = el("div", { class: "grid" });
+      for (const b of s.blocks) {
+        const fn = RENDER[b.type];
+        if (!fn) continue;
+        try { grid.append(fn(b)); } catch (e) { console.error(b.id, e); grid.append(el("div", { class: "card" }, `Could not draw ${b.title || b.id}.`)); }
+      }
+      sec.append(grid);
+      main.append(sec);
+    }
+    // highlight current tab
+    const links = [...tabs.querySelectorAll("a")];
+    const obs = new IntersectionObserver((ents) => ents.forEach((e) => { if (e.isIntersecting) links.forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + e.target.id)); }), { rootMargin: "-40% 0px -55% 0px" });
+    document.querySelectorAll(".section").forEach((s) => obs.observe(s));
+  }
+
+  const helpBtn = document.getElementById("help-btn");
+  helpBtn.addEventListener("click", () => { const h = document.getElementById("help"); h.hidden = !h.hidden; helpBtn.setAttribute("aria-expanded", String(!h.hidden)); });
+
+  fetch("data.json", { cache: "no-cache" }).then((r) => r.json()).then(render).catch((e) => {
+    document.getElementById("updated").textContent = "Could not load data.json";
+    console.error(e);
+  });
+})();

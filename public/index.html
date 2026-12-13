@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Macro Flows Monitor</title>
+<meta name="description" content="Free, auto-refreshing macro dashboard: rate regimes, policy path, real/inflation decomposition, curve regimes, cross-asset linkage, gold and FX differentials.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=JetBrains+Mono:wght@400;600;700&family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="https://unpkg.com/lightweight-charts@5.0.8/dist/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="kicker">Free macro intelligence · live</div>
+    <h1>Macro Flows Monitor</h1>
+    <p class="sub">Rate regimes, the priced policy path, what yields are made of, curve regimes, cross-asset linkage, gold and FX — rebuilt from free public data every few hours.</p>
+  </div>
+  <div class="status">
+    <span id="updated">loading…</span>
+    <button class="help-btn" id="help-btn" type="button" aria-expanded="false">How to use the charts</button>
+  </div>
+</header>
+<div class="help" id="help" hidden>
+  <b>Drag</b> a chart to scroll through history, like TradingView. <b>Click a chart, then scroll</b> to zoom in and out (until you click, the wheel scrolls the page). <b>Drag the price or time axis</b> to stretch it. <b>Double-click</b> to snap back to the default view. Hover to read every series on that day; shaded bands are regimes. The <b>i</b> on each card explains the model and any free-data proxy it uses.
+</div>
+<nav class="tabs" id="tabs"></nav>
+<section class="tape" id="tape"></section>
+<main id="main"></main>
+<footer class="foot">
+  <p>Data: FRED (St. Louis Fed), U.S. Treasury via FRED, Yahoo Finance, CFTC Commitments of Traders, Bank of England, Deutsche Bundesbank, Japan Ministry of Finance. Charts: <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a>.</p>
+  <p>Research and education only, not investment advice. Models are simple, transparent and built from free data; where a paid input would normally be used, the proxy is named on the chart.</p>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
