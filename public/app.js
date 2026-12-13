@@ -204,13 +204,13 @@
   function dialsBlock(b) {
     const c = el("div", { class: "card wide", id: b.id });
     const lv = b.level;
-    const val = lv.fmt === "$" ? "$" + fmtNum(lv.value, 1) : fmtNum(lv.value, 3) + "%";
+    const val = lv.text != null ? lv.text : lv.fmt === "$" ? "$" + fmtNum(lv.value, 1) : fmtNum(lv.value, 3) + "%";
     const g = el("div", { class: "dials" },
       el("div", { class: "lvl" }, el("div", { class: "l" }, lv.name), el("div", { class: "big" }, val),
         el("div", { class: "l" }, "as of " + lv.asof), el("div", { class: "note" }, b.note)),
       ...b.items.map((it) => el("div", { class: "dial", style: `--c:${it.color}` },
         el("div", { class: "t" }, it.title), el("div", { html: gauge(it.strength, it.color) }),
-        el("div", { class: "st" }, it.state), el("div", { class: "meta" }, `impulse ${sgn(it.value, 2)} · ${it.days}d in regime`))));
+        el("div", { class: "st" }, it.state), el("div", { class: "meta" }, it.meta || `impulse ${sgn(it.value, 2)} · ${it.days}d in regime`))));
     c.append(g);
     return c;
   }
@@ -388,7 +388,7 @@
 
   // ---------------------------------------------------------------- page
   const ACCENT = { "rates-regime": "#3b8cff", policy: "#ff8a1f", decomp: "#1fd1ff", curve: "#ffc93c",
-    cross: "#b07cff", gold: "#e8c547", fx: "#ff4d7a" };
+    cross: "#b07cff", gold: "#e8c547", fx: "#ff4d7a", liquidity: "#2ee6a6", credit: "#ff6b4a" };
   const RENDER = { chart: chartBlock, dials: dialsBlock, fedwatch: fedwatchBlock, strip: stripBlock, xlines: xlinesBlock,
     decomp: decompBlock, matrix: matrixBlock, transitions: transitionsBlock, heatmap: heatmapBlock,
     note: (b) => el("div", { class: "note-card" }, b.text) };

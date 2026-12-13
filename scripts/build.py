@@ -169,6 +169,9 @@ def jgb():
 
 
 MONTH_CODES = "FGHJKMNQUVXZ"
+# Liquidity (Fed H.4.1, daily RRP) and credit (ICE BofA OAS: FRED serves the last 3 years; Moody's: full history)
+LIQ_CREDIT_FRED = ["WALCL", "WTREGEN", "RRPONTSYD", "WRESBAL",
+                   "BAMLH0A0HYM2", "BAMLC0A0CM", "BAMLH0A3HYC", "BAMLH0A1HYBB", "BAA10Y"]
 
 
 def fetch_all():
@@ -178,6 +181,8 @@ def fetch_all():
     jobs["nyfed:effr"] = (nyfed, ("unsecured/effr",))
     jobs["nyfed:sofr"] = (nyfed, ("secured/sofr",))
     jobs["fred:IORB"] = (fred, ("IORB",))
+    for sid in LIQ_CREDIT_FRED:
+        jobs["fred:" + sid] = (fred, (sid,))
     for y in ["^MOVE", "^GVZ", "^GSPC", "^VIX", "GC=F", "DX-Y.NYB", "CL=F", "HG=F",
               "EURUSD=X", "JPY=X", "GBPUSD=X", "AUDUSD=X"]:
         jobs["yf:" + y] = (yahoo, (y,))
@@ -227,7 +232,10 @@ def fetch_all():
         raw["fred:DFEDTARL"] = pd.to_numeric(e["targetRateFrom"], errors="coerce").dropna().rename("DFEDTARL")
         raw["fred:DFEDTARU"] = pd.to_numeric(e["targetRateTo"], errors="coerce").dropna().rename("DFEDTARU")
     if "nyfed:sofr" in raw:
-        raw["fred:SOFR"] = pd.to_numeric(raw.pop("nyfed:sofr")["percentRate"], errors="coerce").dropna().rename("SOFR")
+        sf = raw.pop("nyfed:sofr")
+        raw["fred:SOFR"] = pd.to_numeric(sf["percentRate"], errors="coerce").dropna().rename("SOFR")
+        if "percentPercentile99" in sf:
+            raw["nyfed:SOFR99"] = pd.to_numeric(sf["percentPercentile99"], errors="coerce").dropna().rename("SOFR99")
 
     # fall back to FRED for anything the primary sources did not deliver
     wanted = list(TSY_NOM.values()) + list(TSY_REAL.values()) + ["EFFR", "SOFR", "DFEDTARU", "DFEDTARL"]
@@ -894,7 +902,215 @@ def sec_fx(R):
                       "the curve and everything else.", blocks=blocks)
 
 
-def summary(rates_m, curve_codes, cross, gold_m, R):
+def dial_item(title, sig, on, off, on_c, off_c, meta, win=252):
+    v = sig.dropna()
+    is_on = v.iloc[-1] > 0
+    return dict(title=title, state=on if is_on else off, color=on_c if is_on else off_c,
+                strength=round(float(strength(sig, win).dropna().iloc[-1])), value=round(float(v.iloc[-1]), 2),
+                days=run_length((sig > 0).where(sig.notna())), meta=meta)
+
+
+def weekly(s, idx):
+    """Sample a series on a weekly index (last observation on or before each date)."""
+    return s.dropna().reindex(s.dropna().index.union(idx)).ffill().reindex(idx)
+
+
+def liquidity_frame(R):
+    w = R["fred:WALCL"].dropna().index            # H.4.1 Wednesdays
+    fed = weekly(R["fred:WALCL"], w) / 1000       # $bn
+    tga = weekly(R["fred:WTREGEN"], w) / 1000
+    rrp = weekly(R["fred:RRPONTSYD"], w)          # already $bn
+    res = weekly(R["fred:WRESBAL"], w) / 1000
+    spx = weekly(R["yf:^GSPC"], w)
+    df = pd.DataFrame(dict(fed=fed, tga=tga, rrp=rrp, res=res, spx=spx)).dropna(subset=["fed", "tga", "rrp"])
+    df["nl"] = df.fed - df.tga - df.rrp
+    return df
+
+
+def sec_liquidity(R):
+    df = liquidity_frame(R)
+    nl = df.nl
+    ch13 = nl.diff(13)
+    ch4 = nl.diff(4)
+    accel = ch4 - ch4.shift(4)
+    res13 = df.res.diff(13)
+    spx13 = np.log(df.spx).diff(13) * 100
+    corr = ch13.rolling(104, min_periods=52).corr(spx13)
+    W = 156  # 3y of weeks for strength percentiles
+    asof = last_date(nl)
+
+    def bn(x):
+        return f"{x:+,.0f}bn"
+
+    dials = dict(type="dials", id="liq-dials", items=[
+        dial_item("Net liquidity trend", ch13, "Expanding", "Draining", C["green"], C["red"],
+                  f"13w {bn(ch13.iloc[-1])} · {run_length((ch13 > 0).where(ch13.notna()))}w in regime", W),
+        dial_item("Liquidity impulse", accel, "Accelerating", "Decelerating", C["teal"], C["orange"],
+                  f"4w {bn(ch4.iloc[-1])} vs prior 4w {bn(ch4.shift(4).iloc[-1])}", W),
+        dial_item("Bank reserves", res13, "Rising", "Falling", C["blue"], C["pink"],
+                  f"${df.res.iloc[-1] / 1000:.2f}tn · 13w {bn(res13.iloc[-1])}", W),
+    ], level=dict(name="Net liquidity", text=f"${nl.iloc[-1] / 1000:.2f}tn", asof=asof),
+        note="Net liquidity = Fed balance sheet − Treasury General Account − overnight reverse repo: the part of "
+             "the Fed's balance sheet actually left in the private system. Strength = percentile of today's "
+             "signal size within the past 3 years.")
+
+    state = (ch13 > 0).astype(float).where(ch13.notna())
+    level = dict(type="chart", id="liq-net", title="Net liquidity vs the S&P 500", window=1100, wide=True,
+                 source="FRED (WALCL, WTREGEN, RRPONTSYD) · Yahoo Finance (^GSPC) · weekly, H.4.1 Wednesdays",
+                 current=dict(name=f"2y corr of 13w changes {corr.dropna().iloc[-1]:+.2f}", color=C["green"]),
+                 info="Top: net liquidity ($bn, white) against the S&P 500 (left scale), shaded green while the "
+                      "13-week change is positive. Middle: where the 13-week change came from — the Fed's balance "
+                      "sheet (QE/QT), the Treasury's cash account (a rising TGA drains liquidity, so it is shown "
+                      "with its sign flipped) and the reverse-repo facility (money parked at the Fed). Bottom: "
+                      "rolling 2-year correlation between 13-week changes in liquidity and in the S&P 500 — how "
+                      "much the market is trading the liquidity story right now.",
+                 panes=[dict(height=200, series=[
+                     dict(type="band", data=cat(state), colors=[C["red"], C["green"]], labels=["Draining", "Expanding"]),
+                     dict(type="line", name="Net liquidity ($bn)", color=C["white"], data=ser(nl, 0)),
+                     dict(type="line", name="S&P 500", color=C["green"], data=ser(df.spx, 0), scale="left")]),
+                     dict(height=180, title="13-week change, by source ($bn)", series=[
+                         dict(type="stack", components=[
+                             dict(name="Fed balance sheet", color=C["blue"], data=ser(df.fed.diff(13), 0)),
+                             dict(name="TGA (sign flipped)", color=C["orange"], data=ser(-df.tga.diff(13), 0)),
+                             dict(name="Reverse repo (sign flipped)", color=C["purple"], data=ser(-df.rrp.diff(13), 0))]),
+                         dict(type="line", name="Net liquidity 13w change", color=C["white"], data=ser(ch13, 0),
+                              zero=True)]),
+                     dict(height=100, series=[dict(type="line", name="2y corr: liquidity vs S&P (13w changes)",
+                                                   color=C["yellow"], data=ser(corr, 2), zero=True)])])
+
+    comp = dict(type="chart", id="liq-parts", title="The plumbing · balance sheet, TGA, reverse repo, reserves",
+                window=1100, wide=True, source="FRED (WALCL, WTREGEN, RRPONTSYD, WRESBAL) · weekly",
+                info="Levels in $bn. Top: the Fed's balance sheet and bank reserves — reserves are what banks "
+                     "hold at the Fed, and when they get scarce, funding markets get jumpy. Bottom: the two "
+                     "drains — the Treasury's cash balance and the reverse-repo facility.",
+                panes=[dict(height=170, series=[
+                    dict(type="line", name="Fed balance sheet", color=C["blue"], data=ser(df.fed, 0)),
+                    dict(type="line", name="Bank reserves", color=C["cyan"], data=ser(df.res, 0))]),
+                    dict(height=150, series=[
+                        dict(type="line", name="TGA", color=C["orange"], data=ser(df.tga, 0)),
+                        dict(type="line", name="Reverse repo", color=C["purple"], data=ser(df.rrp, 0))])])
+
+    blocks = [dials, level, comp]
+    if "fred:IORB" in R and "fred:SOFR" in R:
+        iorb = R["fred:IORB"]
+        parts = [R["fred:SOFR"].rename("sofr"), R["fred:EFFR"].rename("effr"), iorb.rename("iorb")]
+        if "nyfed:SOFR99" in R:
+            parts.append(R["nyfed:SOFR99"].rename("p99"))
+        f = bday_align(*parts).dropna(subset=["sofr", "iorb"])
+        f = f[f.index >= "2021-07-29"]
+        sofr_sp = (f.sofr - f.iorb) * 100
+        tight = (sofr_sp.rolling(5).mean() > 0).astype(float).where(sofr_sp.notna())
+        ser_ = [dict(type="band", data=cat(tight), colors=[C["teal"], C["red"]], labels=["Ample", "Tight"]),
+                dict(type="line", name="SOFR − IORB (bp)", color=C["white"], data=ser(sofr_sp, 1), zero=True),
+                dict(type="line", name="EFFR − IORB (bp)", color=C["orange"], data=ser((f.effr - f.iorb) * 100, 1))]
+        if "p99" in f:
+            ser_.append(dict(type="line", name="SOFR 99th pct − IORB (bp)", color=C["pink"],
+                             data=ser((f.p99 - f.iorb) * 100, 1), width=1.4))
+        blocks.append(dict(
+            type="chart", id="liq-funding", title="Funding pressure · repo vs the Fed's floor", window=365, wide=True,
+            source="NY Fed (SOFR, EFFR, SOFR percentiles) · FRED (IORB)",
+            current=dict(name=f"SOFR − IORB {sofr_sp.iloc[-1]:+.0f}bp", color=C["white"]),
+            info="Repo (SOFR) and fed funds (EFFR) relative to the interest the Fed pays on reserves (IORB), in "
+                 "basis points. With plenty of reserves, repo trades below IORB. When SOFR sits above it (5-day "
+                 "average, shaded red), cash is getting scarce — the warning sign that ended QT in 2019. The pink "
+                 "line is the most expensive 1% of repo trades each day, which spikes first.",
+            panes=[dict(height=200, series=ser_)]))
+    return dict(id="liquidity", num="08", title="Liquidity",
+                intro="How much Fed liquidity is actually in the system, where changes are coming from, and "
+                      "whether funding markets are feeling it.", blocks=blocks), dict(nl=nl, ch13=ch13)
+
+
+def sec_credit(R):
+    df = bday_align(R["fred:BAMLH0A0HYM2"].rename("hy"), R["fred:BAMLC0A0CM"].rename("ig"),
+                    R["fred:BAMLH0A3HYC"].rename("ccc"), R["fred:BAMLH0A1HYBB"].rename("bb"),
+                    R["yf:^GSPC"].rename("spx"), R["yf:^VIX"].rename("vix"),
+                    R["fred:DGS10"].rename("y10")).dropna(subset=["hy", "ig"]) 
+    hy, ig = df.hy * 100, df.ig * 100                  # bp
+    qual = (df.ccc - df.bb) * 100
+    dhy = hy.diff()
+    vol20 = dhy.rolling(20).std()
+    direction = hy.diff(20) / (vol20 * np.sqrt(20))
+    volimp = norm_impulse(vol20)
+    qsig = qual.diff(20) / (qual.diff().rolling(20).std() * np.sqrt(20))
+    W = 252
+
+    dials = dict(type="dials", id="credit-dials", items=[
+        dial_item("Direction", direction, "Widening", "Tightening", C["red"], C["green"],
+                  f"20d {hy.diff(20).iloc[-1]:+.0f}bp · {run_length((direction > 0).where(direction.notna()))}d in regime", W),
+        dial_item("Spread volatility", volimp, "Expanding", "Contracting", C["yellow"], C["blue"],
+                  f"20d vol {vol20.iloc[-1]:.1f}bp/day · {run_length((volimp > 0).where(volimp.notna()))}d in regime", W),
+        dial_item("Quality (CCC vs BB)", qsig, "Decompressing", "Compressing", C["orange"], C["teal"],
+                  f"CCC−BB {qual.iloc[-1]:.0f}bp · 20d {qual.diff(20).iloc[-1]:+.0f}bp", W),
+    ], level=dict(name="US high-yield OAS", text=f"{hy.iloc[-1]:.0f}bp", asof=last_date(df.hy)),
+        note="Direction = 20-day spread change divided by recent volatility. Quality: CCC spreads widening "
+             "faster than BB means investors are dumping the weakest credits first — an early risk-off tell.")
+
+    dstate = (direction > 0).astype(float).where(direction.notna())
+    qstate = (qsig > 0).astype(float).where(qsig.notna())
+    main_ = dict(type="chart", id="credit-spreads", title="High yield & investment grade spreads", window=365,
+                 wide=True, source="FRED (ICE BofA US HY, IG, CCC and BB option-adjusted spreads)",
+                 info="Top: high-yield (white) and investment-grade (left scale) option-adjusted spreads in bp, "
+                      "shaded red while high yield is widening on a vol-adjusted 20-day basis. Middle: the gap "
+                      "between CCC and BB spreads — shaded orange while it is widening (the weakest names "
+                      "underperforming). Bottom: high-yield vs investment-grade ratio; a rising ratio means risk "
+                      "appetite is fading within credit. FRED publishes only the last 3 years of the ICE indices.",
+                 panes=[dict(height=200, series=[
+                     dict(type="band", data=cat(dstate), colors=[C["green"], C["red"]], labels=["Tightening", "Widening"]),
+                     dict(type="line", name="HY OAS (bp)", color=C["white"], data=ser(hy, 0)),
+                     dict(type="line", name="IG OAS (bp)", color=C["cyan"], data=ser(ig, 0), scale="left")]),
+                     dict(height=130, title="Quality", series=[
+                         dict(type="band", data=cat(qstate), colors=[C["teal"], C["orange"]],
+                              labels=["Compressing", "Decompressing"]),
+                         dict(type="line", name="CCC − BB (bp)", color=C["white"], data=ser(qual, 0))]),
+                     dict(height=100, series=[dict(type="line", name="HY ÷ IG", color=C["purple"],
+                                                   data=ser(hy / ig, 2))])])
+
+    # credit vs equities: what explains the spread move
+    d = df.dropna()
+    y = d.hy.diff() * 100
+    X = pd.DataFrame({"S&P 500": np.log(d.spx).diff() * 100, "VIX": d.vix.diff(), "10Y yield": d.y10.diff() * 100})
+    comps, total, r2 = rolling_attr(y, X)
+    resid20 = comps["Residual"].dropna()
+    attr = dict(type="chart", id="credit-attr", title="Credit vs equities · what is moving spreads", window=365,
+                wide=True, source="FRED (HY OAS, DGS10) · Yahoo Finance (^GSPC, ^VIX) · rolling 120-day regression",
+                current=dict(name=f"credit-specific 20d {resid20.iloc[-1]:+.0f}bp · R² {r2.dropna().iloc[-1]:.2f}",
+                             color=C["gray"]),
+                info="Top: high-yield spread against the S&P 500 (left scale). Bottom: the 20-day change in the "
+                     "high-yield spread (bp) split into what equities, equity vol (VIX) and Treasury yields explain "
+                     "given their 120-day relationships, and the residual. A large positive residual means credit "
+                     "is widening by more than stocks justify — credit leading equities lower.",
+                panes=[dict(height=170, series=[
+                    dict(type="line", name="HY OAS (bp)", color=C["white"], data=ser(d.hy * 100, 0)),
+                    dict(type="line", name="S&P 500", color=C["green"], data=ser(d.spx, 0), scale="left")]),
+                    dict(height=190, series=[
+                        dict(type="stack", components=[
+                            dict(name="S&P 500", color=C["green"], data=ser(comps["S&P 500"], 1)),
+                            dict(name="VIX", color=C["yellow"], data=ser(comps["VIX"], 1)),
+                            dict(name="10Y yield", color=C["blue"], data=ser(comps["10Y yield"], 1)),
+                            dict(name="Credit-specific", color=C["gray"], data=ser(comps["Residual"], 1))]),
+                        dict(type="line", name="HY OAS 20d change (bp)", color=C["white"], data=ser(total, 1),
+                             zero=True)])])
+
+    baa = R["fred:BAA10Y"].dropna() * 100
+    pct = baa.rolling(2520, min_periods=500).rank(pct=True) * 100
+    longrun = dict(type="chart", id="credit-baa", title="Long history · Moody's Baa corporate spread", window=3650,
+                   wide=True, source="FRED (BAA10Y: Moody's seasoned Baa yield minus 10Y Treasury)",
+                   current=dict(name=f"{baa.iloc[-1]:.0f}bp · {pct.dropna().iloc[-1]:.0f}th pct of 10y", color=C["orange"]),
+                   info="Moody's Baa (lowest investment grade) yield over the 10-year Treasury, with full daily "
+                        "history — the long-run context the 3-year ICE series cannot give. Bottom: where today's "
+                        "spread sits in its past 10 years (0 = tightest, 100 = widest).",
+                   panes=[dict(height=170, series=[dict(type="line", name="Baa − 10Y (bp)", color=C["orange"],
+                                                        data=ser(baa, 0))]),
+                          dict(height=100, series=[dict(type="line", name="10y percentile", color=C["purple"],
+                                                        data=ser(pct, 0))])])
+    return dict(id="credit", num="09", title="Credit",
+                intro="Corporate credit spreads: direction, volatility and quality rotation, how much of the move "
+                      "equities explain, and the long-run context.",
+                blocks=[dials, main_, attr, longrun]), dict(hy=hy, direction=direction)
+
+
+
+def summary(rates_m, curve_codes, cross, gold_m, R, liq=None, credit=None):
     items = []
 
     def st(sig, on, off, on_c, off_c):
@@ -922,6 +1138,18 @@ def summary(rates_m, curve_codes, cross, gold_m, R):
         c = int(cross["code"].dropna().iloc[-1])
         items.append(dict(label="Cross-asset", value=XREG[c], color=XCOL[c],
                           sub=f"Linkage {cross['link'].dropna().iloc[-1]:.0f}% of variance", href="#cross"))
+    if liq:
+        ch = liq["ch13"].dropna()
+        items.append(dict(label="Net liquidity", value=f"${liq['nl'].iloc[-1] / 1000:.2f}tn",
+                          color=C["green"] if ch.iloc[-1] > 0 else C["red"],
+                          sub=f"{'Expanding' if ch.iloc[-1] > 0 else 'Draining'} · 13w {ch.iloc[-1]:+,.0f}bn",
+                          href="#liquidity"))
+    if credit:
+        dv = credit["direction"].dropna().iloc[-1]
+        items.append(dict(label="HY credit", value=f"{credit['hy'].iloc[-1]:.0f}bp",
+                          color=C["red"] if dv > 0 else C["green"],
+                          sub=f"{'Widening' if dv > 0 else 'Tightening'} · 20d {credit['hy'].diff(20).iloc[-1]:+.0f}bp",
+                          href="#credit"))
     be = R["fred:DGS10"] - R["fred:DFII10"]
     be = be.dropna()
     items.append(dict(label="10Y breakeven", value=f"{be.iloc[-1]:.2f}%",
@@ -963,9 +1191,11 @@ def main():
     ctx["cross"] = build("cross", sec_cross, R, R.get("fred:DGS10"))
     ctx["gold"] = build("gold", sec_gold, R)
     build("fx", sec_fx, R)
+    ctx["liq"] = build("liquidity", sec_liquidity, R)
+    ctx["credit"] = build("credit", sec_credit, R)
 
     try:
-        tape = summary(ctx["rates"], ctx["curve"], ctx["cross"], ctx["gold"], R)
+        tape = summary(ctx["rates"], ctx["curve"], ctx["cross"], ctx["gold"], R, ctx["liq"], ctx["credit"])
     except Exception:  # noqa: BLE001
         traceback.print_exc()
         tape = None
@@ -974,7 +1204,7 @@ def main():
         print("Every section failed — keeping the previous data.json", file=sys.stderr)
         sys.exit(1)
 
-    order = ["rates-regime", "policy", "decomp", "curve", "cross", "gold", "fx"]
+    order = ["rates-regime", "policy", "decomp", "curve", "cross", "gold", "fx", "liquidity", "credit"]
     sections.sort(key=lambda s: order.index(s["id"]))
     now = dt.datetime.now(dt.timezone.utc)
     data = dict(
