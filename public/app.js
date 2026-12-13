@@ -47,7 +47,9 @@
 
   // ---------------------------------------------------------------- time-series chart
   const charts = [];
+  const SCALE = 1.35;
   function chartBlock(b) {
+    b = { ...b, wide: true, panes: b.panes.map((p) => ({ ...p, height: Math.round((p.height || 200) * SCALE) })) };
     const c = card(b);
     const legend = el("div", { class: "legend" });
     const wrap = el("div", { class: "chartwrap" });
@@ -60,7 +62,7 @@
 
     const chart = LC.createChart(box, {
       autoSize: true,
-      layout: { background: { type: "solid", color: "transparent" }, textColor: "#8a94a0", fontFamily: "JetBrains Mono, Consolas, monospace", fontSize: 11,
+      layout: { background: { type: "solid", color: "transparent" }, textColor: "#8a94a0", fontFamily: "JetBrains Mono, Consolas, monospace", fontSize: 12.5,
         panes: { separatorColor: "#1d2229", separatorHoverColor: "#4c9aff55", enableResize: true },
         attributionLogo: true },
       grid: { vertLines: { color: "#0e1115" }, horzLines: { color: "#0e1115" } },
@@ -124,7 +126,7 @@
         const scale = s.scale === "left" ? "left" : "right";
         if (scale === "left") usesLeftByPane[pi] = true;
         const dec = decimalsOf(s.data);
-        const common = { color: s.color, lineWidth: s.width || 1.6, priceScaleId: scale, lastValueVisible: true,
+        const common = { color: s.color, lineWidth: s.width || 2.2, priceScaleId: scale, lastValueVisible: true,
           priceLineVisible: false, priceFormat: { type: "price", precision: dec, minMove: Math.pow(10, -dec) },
           title: "" };
         let ser;
@@ -146,14 +148,19 @@
     let top = 0;
     b.panes.forEach((p, i) => {
       if (panesApi[i] && p.height) panesApi[i].setHeight(p.height);
-      if (p.title) { const t = el("div", { class: "pane-title", style: `top:${top + 4}px` }, p.title); titles.push([i, t]); wrap.append(t); }
+      if (p.title) { const t = el("div", { class: "pane-title", style: `top:${top + i + 4}px` }, p.title); titles.push([i, t]); wrap.append(t); }
       top += p.height || 200;
     });
     // snap titles to the real pane positions once the chart has laid out
-    const placeTitles = () => titles.forEach(([i, t]) => {
-      try { const h = chart.panes()[i].getHTMLElement(); if (h) t.style.top = (h.getBoundingClientRect().top - box.getBoundingClientRect().top + 4) + "px"; } catch (e) { /* keep estimate */ }
-    });
-    setTimeout(placeTitles, 50);
+    const placeTitles = () => {
+      // pane rows are the tall <tr>s; 1px separator rows sit between them, the time axis is last
+      const rows = [...box.querySelectorAll("table tr")];
+      const tops = []; const base = box.getBoundingClientRect().top;
+      rows.slice(0, -1).forEach((r) => { const rc = r.getBoundingClientRect(); if (rc.height > 4) tops.push(rc.top - base); });
+      if (tops.length < b.panes.length) return;
+      titles.forEach(([i, t]) => { t.style.top = (tops[i] + 4) + "px"; });
+    };
+    [60, 400, 1500].forEach((ms) => setTimeout(placeTitles, ms));
     new ResizeObserver(placeTitles).observe(box);
 
     const renderLegend = (t) => {
@@ -419,6 +426,7 @@
     const links = [...tabs.querySelectorAll("a")];
     const obs = new IntersectionObserver((ents) => ents.forEach((e) => { if (e.isIntersecting) links.forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + e.target.id)); }), { rootMargin: "-40% 0px -55% 0px" });
     document.querySelectorAll(".section").forEach((s) => obs.observe(s));
+    if (location.hash) { const t = document.getElementById(location.hash.slice(1)); if (t) requestAnimationFrame(() => t.scrollIntoView()); }
   }
 
   const helpBtn = document.getElementById("help-btn");

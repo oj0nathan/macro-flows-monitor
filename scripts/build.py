@@ -38,11 +38,11 @@ S.headers.update({"User-Agent": "Mozilla/5.0 (compatible; macro-flows-monitor/1.
 # ----------------------------------------------------------------------------
 # Fetchers
 # ----------------------------------------------------------------------------
-def get(url, **kw):
+def get(url, timeout=60, tries=3, **kw):
     last = None
-    for i in range(3):
+    for i in range(tries):
         try:
-            r = S.get(url, timeout=90, **kw)
+            r = S.get(url, timeout=timeout, **kw)
             r.raise_for_status()
             return r
         except Exception as e:  # noqa: BLE001
@@ -52,9 +52,43 @@ def get(url, **kw):
 
 
 def fred(sid):
-    r = get("https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": sid, "cosd": FETCH_START})
+    # FRED's CSV endpoint is often slow/blocked from cloud runners: short timeout, it is only a fallback
+    r = get("https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": sid, "cosd": FETCH_START},
+            timeout=25, tries=2)
     df = pd.read_csv(io.StringIO(r.text), index_col=0, parse_dates=True, na_values=".")
     return pd.to_numeric(df.iloc[:, 0], errors="coerce").dropna().rename(sid)
+
+
+TSY_NOM = {"1 Mo": "DGS1MO", "3 Mo": "DGS3MO", "6 Mo": "DGS6MO", "1 Yr": "DGS1", "2 Yr": "DGS2", "3 Yr": "DGS3",
+           "5 Yr": "DGS5", "7 Yr": "DGS7", "10 Yr": "DGS10", "20 Yr": "DGS20", "30 Yr": "DGS30"}
+TSY_REAL = {"5 YR": "DFII5", "7 YR": "DFII7", "10 YR": "DFII10", "20 YR": "DFII20", "30 YR": "DFII30"}
+
+
+def treasury(kind):
+    """US Treasury daily par yield curves (nominal or real), one CSV per year, mapped to FRED ids."""
+    cols = TSY_NOM if kind == "daily_treasury_yield_curve" else TSY_REAL
+    base = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv"
+
+    def year(y):
+        r = get(f"{base}/{y}/all", params={"type": kind, "field_tdr_date_value": y, "page": "", "_format": "csv"})
+        df = pd.read_csv(io.StringIO(r.text))
+        df.index = pd.to_datetime(df.pop("Date"), format="%m/%d/%Y")
+        return df
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        frames = list(ex.map(year, range(int(FETCH_START[:4]), dt.date.today().year + 1)))
+    df = pd.concat(frames).sort_index()
+    df = df[~df.index.duplicated(keep="last")]
+    df = df.rename(columns={k.strip(): v for k, v in cols.items()})
+    return {v: pd.to_numeric(df[v], errors="coerce").dropna().rename(v) for v in cols.values() if v in df}
+
+
+def nyfed(path):
+    r = get(f"https://markets.newyorkfed.org/api/rates/{path}/search.json",
+            params={"startDate": FETCH_START, "endDate": dt.date.today().isoformat()})
+    df = pd.DataFrame(r.json()["refRates"])
+    df.index = pd.to_datetime(df.pop("effectiveDate"))
+    return df.sort_index()
 
 
 def yahoo(sym, rng="15y"):
@@ -124,10 +158,11 @@ MONTH_CODES = "FGHJKMNQUVXZ"
 
 def fetch_all():
     jobs = {}
-    fred_ids = ["DGS1MO", "DGS3MO", "DGS6MO", "DGS1", "DGS2", "DGS3", "DGS5", "DGS7", "DGS10", "DGS20", "DGS30",
-                "DFII5", "DFII7", "DFII10", "DFII20", "DFII30", "EFFR", "SOFR", "IORB", "DFEDTARU", "DFEDTARL"]
-    for f in fred_ids:
-        jobs["fred:" + f] = (fred, (f,))
+    jobs["tsy:nom"] = (treasury, ("daily_treasury_yield_curve",))
+    jobs["tsy:real"] = (treasury, ("daily_treasury_real_yield_curve",))
+    jobs["nyfed:effr"] = (nyfed, ("unsecured/effr",))
+    jobs["nyfed:sofr"] = (nyfed, ("secured/sofr",))
+    jobs["fred:IORB"] = (fred, ("IORB",))
     for y in ["^MOVE", "^GVZ", "^GSPC", "^VIX", "GC=F", "DX-Y.NYB", "CL=F", "HG=F",
               "EURUSD=X", "JPY=X", "GBPUSD=X", "AUDUSD=X"]:
         jobs["yf:" + y] = (yahoo, (y,))
@@ -155,14 +190,38 @@ def fetch_all():
         except Exception as e:  # noqa: BLE001
             return key, None, f"{type(e).__name__}: {e}"
 
-    with ThreadPoolExecutor(max_workers=10) as ex:
-        for key, val, err in ex.map(run, jobs.items()):
-            if err:
-                errors[key] = err
-                if not key.startswith("zq:"):
-                    print(f"  ! {key}: {err}", file=sys.stderr)
-            else:
-                raw[key] = val
+    def collect(job_items):
+        with ThreadPoolExecutor(max_workers=10) as ex:
+            for key, val, err in ex.map(run, job_items):
+                if err:
+                    errors[key] = err
+                    if not key.startswith("zq:"):
+                        print(f"  ! {key}: {err}", file=sys.stderr)
+                else:
+                    raw[key] = val
+
+    collect(list(jobs.items()))
+
+    # unpack primary sources into FRED-style keys the models use
+    for k in ("tsy:nom", "tsy:real"):
+        for sid, ser_ in raw.pop(k, {}).items():
+            raw["fred:" + sid] = ser_
+    if "nyfed:effr" in raw:
+        e = raw.pop("nyfed:effr")
+        raw["fred:EFFR"] = pd.to_numeric(e["percentRate"], errors="coerce").dropna().rename("EFFR")
+        raw["fred:DFEDTARL"] = pd.to_numeric(e["targetRateFrom"], errors="coerce").dropna().rename("DFEDTARL")
+        raw["fred:DFEDTARU"] = pd.to_numeric(e["targetRateTo"], errors="coerce").dropna().rename("DFEDTARU")
+    if "nyfed:sofr" in raw:
+        raw["fred:SOFR"] = pd.to_numeric(raw.pop("nyfed:sofr")["percentRate"], errors="coerce").dropna().rename("SOFR")
+
+    # fall back to FRED for anything the primary sources did not deliver
+    wanted = list(TSY_NOM.values()) + list(TSY_REAL.values()) + ["EFFR", "SOFR", "DFEDTARU", "DFEDTARL"]
+    missing = [f for f in wanted if "fred:" + f not in raw]
+    if missing:
+        print(f"  falling back to FRED for {missing}", file=sys.stderr)
+        collect([("fred:" + f, (fred, (f,))) for f in missing])
+    for k in [k for k in errors if k.startswith(("tsy:", "nyfed:"))]:
+        errors.pop(k)  # covered by fallback (or reported via fred:* if that failed too)
     return raw, errors
 
 
@@ -411,11 +470,12 @@ def sec_policy(R):
               info="Each meeting's move is read from the futures as a mix of the two nearest 25bp outcomes, then "
                    "chained meeting to meeting into a full probability distribution of the target range.")
 
-    corridor = dict(type="chart", id="corridor", title="Policy corridor", window=365, source="FRED, St. Louis Fed",
+    corridor = dict(type="chart", id="corridor", title="Policy corridor", window=365, source="New York Fed (EFFR, SOFR, target range) · FRED (IORB)",
                     info="Where overnight money trades inside the Fed's administered rates. SOFR pressing above IORB "
                          "is the classic sign reserves are getting scarce.",
-                    panes=[dict(height=260, series=[
-                        dict(type="line", name="IORB", color=C["purple"], data=ser(R["fred:IORB"], 2), step=True),
+                    panes=[dict(height=260, series=([
+                        dict(type="line", name="IORB", color=C["purple"], data=ser(R["fred:IORB"], 2), step=True)]
+                        if "fred:IORB" in R else []) + [
                         dict(type="line", name="Target upper", color=C["gray"], data=ser(R["fred:DFEDTARU"], 2),
                              step=True, dash=True),
                         dict(type="line", name="Target lower", color=C["gray"], data=ser(R["fred:DFEDTARL"], 2),

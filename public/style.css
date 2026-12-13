@@ -115,7 +115,7 @@ main { max-width: 1520px; margin: 0 auto; padding: 0 28px 40px; }
 .src { color: var(--faint); font-size: 10.5px; margin-top: 8px; letter-spacing: 0.03em; }
 .note-card { grid-column: 1 / -1; color: var(--muted); font-size: 12px; padding: 0 2px; }
 .legend {
-  display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11px; color: var(--muted); margin-bottom: 4px; min-height: 18px;
+  display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; min-height: 20px;
 }
 .legend .it { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .legend .sw { width: 12px; height: 2px; background: var(--c); }
@@ -123,7 +123,7 @@ main { max-width: 1520px; margin: 0 auto; padding: 0 28px 40px; }
 .legend b { color: var(--text); font-weight: 600; }
 .legend .date { color: var(--accent); margin-right: 4px; text-transform: uppercase; letter-spacing: 0.08em; }
 .pane-title {
-  position: absolute; left: 8px; font-size: 10px; color: var(--text); pointer-events: none; z-index: 3;
+  position: absolute; left: 8px; font-size: 11px; color: var(--text); pointer-events: none; z-index: 3;
   letter-spacing: 0.16em; text-transform: uppercase; background: #000c; border: 1px solid var(--line); padding: 1px 6px;
 }
 .chartwrap { position: relative; }
@@ -170,7 +170,7 @@ table.t td .s { display: block; color: var(--faint); font-size: 10.5px; font-fam
 .bars .track { background: var(--card2); }
 .bars b { font-family: var(--mono); }
 .trigger { color: var(--muted); font-size: 12px; margin-top: 10px; border-left: 2px solid var(--c); padding-left: 10px; }
-svg text { fill: var(--muted); font: 10.5px var(--mono); }
+svg text { fill: var(--muted); font: 12px var(--mono); }
 svg .ax { stroke: #15191f; }
 .foot { max-width: 1520px; margin: 0 auto; padding: 18px 28px 40px; border-top: 1px solid var(--line); color: var(--faint); font-size: 11.5px; }
 @media (max-width: 1000px) {
