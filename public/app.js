@@ -47,22 +47,25 @@
 
   // ---------------------------------------------------------------- time-series chart
   const charts = [];
-  const SCALE = 1.35;
+  const MOBILE = window.matchMedia("(max-width: 640px)").matches;
+  // Desktop: charts drawn 35% taller than their spec. Phone: shorter, so a chart fits on one screen.
+  const SCALE = MOBILE ? 0.82 : 1.35;
+  const paneH = (h) => (MOBILE ? Math.max(Math.round(h * SCALE), h < 60 ? 30 : 90) : Math.round(h * SCALE));
   function chartBlock(b) {
-    b = { ...b, wide: true, panes: b.panes.map((p) => ({ ...p, height: Math.round((p.height || 200) * SCALE) })) };
+    b = { ...b, wide: true, panes: b.panes.map((p) => ({ ...p, height: paneH(p.height || 200) })) };
     const c = card(b);
     const legend = el("div", { class: "legend" });
     const wrap = el("div", { class: "chartwrap" });
     const box = el("div", { class: "chartbox" });
     const total = b.panes.reduce((a, p) => a + (p.height || 200), 0);
     box.style.height = total + "px";
-    wrap.append(box, el("div", { class: "hint" }, "drag · click+scroll to zoom · double-click to reset"));
+    wrap.append(box, el("div", { class: "hint" }, MOBILE ? "drag · pinch to zoom" : "drag · click+scroll to zoom · double-click to reset"));
     c.append(legend, wrap);
     const src = source(b); if (src) c.append(src);
 
     const chart = LC.createChart(box, {
       autoSize: true,
-      layout: { background: { type: "solid", color: "transparent" }, textColor: "#8a94a0", fontFamily: "JetBrains Mono, Consolas, monospace", fontSize: 12.5,
+      layout: { background: { type: "solid", color: "transparent" }, textColor: "#8a94a0", fontFamily: "JetBrains Mono, Consolas, monospace", fontSize: MOBILE ? 10 : 12.5,
         panes: { separatorColor: "#1d2229", separatorHoverColor: "#4c9aff55", enableResize: true },
         attributionLogo: true },
       grid: { vertLines: { color: "#0e1115" }, horzLines: { color: "#0e1115" } },
@@ -126,7 +129,7 @@
         const scale = s.scale === "left" ? "left" : "right";
         if (scale === "left") usesLeftByPane[pi] = true;
         const dec = decimalsOf(s.data);
-        const common = { color: s.color, lineWidth: s.width || 2.2, priceScaleId: scale, lastValueVisible: true,
+        const common = { color: s.color, lineWidth: s.width ? Math.min(s.width, MOBILE ? 1.4 : 9) : MOBILE ? 1.7 : 2.2, priceScaleId: scale, lastValueVisible: true,
           priceLineVisible: false, priceFormat: { type: "price", precision: dec, minMove: Math.pow(10, -dec) },
           title: "" };
         let ser;
@@ -141,7 +144,8 @@
           last: s.data.length ? s.data[s.data.length - 1][1] : null });
       });
     });
-    if (Object.keys(usesLeftByPane).length) chart.applyOptions({ leftPriceScale: { visible: true } });
+    // phones: keep the second axis hidden to give the plot the width (values stay in the legend)
+    if (Object.keys(usesLeftByPane).length && !MOBILE) chart.applyOptions({ leftPriceScale: { visible: true } });
     // pane heights + titles
     const panesApi = chart.panes();
     const titles = [];
@@ -305,7 +309,7 @@
     const lg = el("div", { class: "legend" }, el("span", { class: "date" }, "as of " + b.asof),
       ...b.lines.filter((l) => !l.dash).map((l) => el("span", { class: "it" }, el("span", { class: "sw", style: `--c:${l.color}` }), l.name)),
       el("span", { class: "it" }, "dashed = 1 month ago"));
-    c.append(lg, svg, source(b));
+    c.append(lg, el("div", { class: "svgwrap" }, svg), source(b));
     return c;
   }
 
@@ -390,7 +394,7 @@
   // ---------------------------------------------------------------- rotation map / ranks
   function rrgBlock(b) {
     const c = card(b);
-    const W = 560, H = 430, P = 34;
+    const W = MOBILE ? 340 : 560, H = MOBILE ? 360 : 430, P = MOBILE ? 20 : 34;
     const pts = b.trails.flatMap((t) => t.trail);
     let dx = Math.max(2.5, ...pts.map((p) => Math.abs(p[0] - 100))) * 1.08;
     let dy = Math.max(2.5, ...pts.map((p) => Math.abs(p[1] - 100))) * 1.08;
@@ -399,7 +403,7 @@
     const cx = X(100), cy = Y(100);
     const quad = (x, y, w, h, col, label, lx, ly, anchor) =>
       `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${col}" opacity="0.07"/>` +
-      `<text x="${lx}" y="${ly}" text-anchor="${anchor}" style="font:700 11px var(--mono);letter-spacing:.18em;fill:${col}">${label}</text>`;
+      `<text x="${lx}" y="${ly}" text-anchor="${anchor}" style="font:700 ${MOBILE ? 9 : 11}px var(--mono);letter-spacing:.14em;fill:${col}">${label}</text>`;
     let svg = `<svg viewBox="0 0 ${W} ${H}" class="rrg" role="img" aria-label="${b.title}">`;
     svg += quad(cx, P, W - P - cx, cy - P, "#2ecc71", "LEADING", W - P - 6, P + 16, "end");
     svg += quad(cx, cy, W - P - cx, H - P - cy, "#f5c542", "WEAKENING", W - P - 6, H - P - 8, "end");
@@ -414,7 +418,8 @@
       svg += `<polyline points="${pp.join(" ")}" fill="none" stroke="${t.color}" stroke-width="1.3" opacity="0.35"/>`;
       t.trail.slice(0, -1).forEach((p) => { svg += `<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="1.6" fill="${t.color}" opacity="0.35"/>`; });
       svg += `<circle cx="${X(lx).toFixed(1)}" cy="${Y(ly).toFixed(1)}" r="5" fill="${t.color}"><title>${t.name}: ratio ${lx.toFixed(2)}, momentum ${ly.toFixed(2)}</title></circle>`;
-      svg += `<text x="${(X(lx) + 8).toFixed(1)}" y="${(Y(ly) + 4).toFixed(1)}" style="font:600 11px var(--mono);fill:${t.color}">${t.name}</text>`;
+      const flip = X(lx) > W * 0.7; // keep labels near the right edge inside the plot
+      svg += `<text x="${(X(lx) + (flip ? -8 : 8)).toFixed(1)}" y="${(Y(ly) + 4).toFixed(1)}" text-anchor="${flip ? "end" : "start"}" style="font:600 ${MOBILE ? 10 : 11}px var(--mono);fill:${t.color}">${t.name}</text>`;
     }
     svg += "</svg>";
     c.append(el("div", { html: svg }));

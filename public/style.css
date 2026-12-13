@@ -97,7 +97,7 @@ main { max-width: 1520px; margin: 0 auto; padding: 0 28px 40px; }
 .card.wide { grid-column: 1 / -1; }
 .card h3 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase; color: var(--accent); }
 .card .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 8px; }
-.card .head-l { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.card .head-l { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; min-width: 0; flex: 1; }
 .pill {
   font: 600 10.5px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; padding: 2px 8px;
   border-radius: 2px; border: 1px solid var(--c); color: var(--c); white-space: nowrap;
@@ -188,3 +188,48 @@ svg .ax { stroke: #15191f; }
 .ranks .track .bar { position: absolute; top: 0; bottom: 0; opacity: .85; }
 .ranks .track i { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: #3a4350; }
 .ranks b { font-family: var(--mono); text-align: right; }
+
+/* phones */
+@media (max-width: 640px) {
+  body { overflow-x: clip; }
+  .top h1 { font-size: 34px; }
+  .top .sub { font-size: 14px; }
+  .tabs a { padding: 6px 10px; font-size: 10px; letter-spacing: 0.12em; }
+  .tape { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+  .tcard { padding: 8px 10px; }
+  .tcard .l { font-size: 9px; letter-spacing: 0.14em; }
+  .tcard .v { font-size: 16px; }
+  .tcard .s { font-size: 10px; }
+  main { padding-bottom: 24px; }
+  .section { margin-top: 28px; }
+  .section h2 { font-size: 22px; }
+  .section .intro { font-size: 13px; }
+  .grid { gap: 10px; }
+  .card { padding: 10px 10px; }
+  .card h3 { font-size: 10px; letter-spacing: 0.12em; line-height: 1.4; }
+  .card .head-l { gap: 6px; }
+  .pill { white-space: normal; font-size: 9.5px; letter-spacing: 0.04em; line-height: 1.35; }
+  .info { font-size: 12px; }
+  .legend { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 10px; font-size: 10.5px; }
+  .legend .it { white-space: normal; min-width: 0; align-items: baseline; }
+  .legend .it .sw { flex: none; transform: translateY(-2px); }
+  .legend .date { grid-column: 1 / -1; }
+  .pane-title { font-size: 9px; letter-spacing: 0.1em; left: 4px; }
+  .dials { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .dials .lvl { grid-column: 1 / -1; }
+  .dials .lvl .big { font-size: 34px; }
+  .dial svg { width: 100%; max-width: 120px; height: auto; }
+  .src { font-size: 9.5px; }
+  .ranks .rk { grid-template-columns: 96px 1fr 50px; gap: 6px; font-size: 11px; }
+  .note-card { font-size: 11px; }
+  /* tables scroll sideways with the first column pinned */
+  table.t { font-size: 10.5px; }
+  table.t th { font-size: 9.5px; padding: 5px 3px; }
+  table.t td { padding: 4px 3px; }
+  table.t td.lft, table.t th.lft { position: sticky; left: 0; z-index: 1; background: var(--card); white-space: nowrap; }
+  #fedwatch table.t td.lft .s { display: none; }
+  .tblwrap { -webkit-overflow-scrolling: touch; }
+  /* bar / curve graphics keep a legible size and scroll sideways inside their card */
+  .card :has(> svg[viewBox^="0 0 640"]) { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .card svg[viewBox^="0 0 640"] { min-width: 600px; }
+}
