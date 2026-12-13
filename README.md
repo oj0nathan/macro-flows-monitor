@@ -2,6 +2,8 @@
 
 A free, auto-refreshing macro dashboard: rate regimes, the priced Fed path, real/inflation decomposition, curve regimes, cross-asset linkage, gold and FX rate-differential models. Charts are draggable and zoomable (TradingView Lightweight Charts).
 
+**Live:** https://oj0nathan-macro-flows-monitor.vercel.app
+
 ## How it works
 
 ```
