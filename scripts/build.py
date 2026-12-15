@@ -204,7 +204,7 @@ def fetch_all():
               "EURUSD=X", "JPY=X", "GBPUSD=X", "AUDUSD=X", "ES=F", "ZN=F", "UB=F"] + list(SECTORS):
         jobs["yf:" + y] = (yahoo, (y,))
     jobs["ohlc:UB=F"] = (yahoo_ohlc, ("UB=F",))
-    for y in PINE_EXTRA_YF:
+    for y in sorted(set(PINE_EXTRA_YF) | set(FACTOR_EXTRA_YF)):
         jobs["yf:" + y] = (yahoo, (y,))
     for f in CF_FRED_LONG:
         jobs["fred:" + f] = (fred, (f, "1988-01-01"))
@@ -1141,11 +1141,10 @@ def sec_equities(R, curve_codes):
                                                           (C["white"] if k == "SPY" else C["gray"]),
                                                           data=ser(csm[k], 2), width=(2 if k in ("SPY", "RSP") else 1),
                                                           zero=(k == "SPY")) for k in csm.columns])])
-    mfra = mfra_blocks(R)
     sec = dict(id="equities", num="06", title="Equities",
                intro="Drilling into the equity leg of the cross-asset regime: what is driving the S&P, how it trades "
                      "against bonds, which sectors are carrying it, and where leadership is rotating.",
-               blocks=[attr, attr_t, sbmap, sect, bd, rrg, csm_chart, ranks] + mfra + [note])
+               blocks=[attr, attr_t, sbmap, sect, bd, rrg, csm_chart, ranks, note])
     return sec, dict(spx=sb.es, quad=q, ret20=float((es.iloc[-1] / es.iloc[-21] - 1) * 100))
 
 
@@ -1208,7 +1207,7 @@ def sec_storm(R):
                      "(Ultra bond, S&P, crude) on 1-day % changes over 10 days, EMA-smoothed. Above 0.6 the three "
                      "assets are moving together (purple — one macro factor is driving everything); below 0.3 they "
                      "are decoupled (yellow — asset-specific stories). The ribbon replaces the purple/yellow candle "
-                     "colouring on your TradingView chart.",
+                     "colouring of a price chart.",
                 panes=[dict(height=170, series=[
                            dict(type="band", data=cat(reg), colors=reg_col, labels=reg_txt),
                            dict(type="line", name="UB (Ultra bond future)", color=C["white"], data=ser(px.UB, 2))]),
@@ -1287,7 +1286,7 @@ def sec_storm(R):
                                color=NATR_COL[k20]),
                   info="Average true range of the Ultra bond future, rescaled to −1…+1 within its own 20-day range "
                        "and smoothed. Above zero = high volatility, below = low; rising = expanding, falling = "
-                       "contracting. The ribbon shows the four states in your TradingView colours.",
+                       "contracting. The ribbon shows the four states.",
                   panes=[dict(height=46, title="Vol regime (20)", series=[
                              dict(type="band", data=cat(st20), colors=NATR_COL, labels=NATR_TXT)]),
                          dict(height=170, series=[
@@ -1355,7 +1354,7 @@ def sec_storm(R):
                                dict(type="line", name=f"ρ {k}", color=fcol[k], data=ser(ccor[k], 2), width=1.2)
                                for k in fut])])
     sec = dict(id="storm", num="09", title="The Storm · UB / ES / CL",
-               intro="Your own TradingView models, rebuilt on free daily futures data and refreshed with the rest "
+               intro="Models rebuilt on free daily futures data and refreshed with the rest "
                      "of the dashboard: the covariance regime between the Ultra bond, S&P and crude, their "
                      "vol-adjusted returns, the bond volatility ladder and bond-vs-risk momentum. Yahoo's "
                      "continuous futures roll on different dates from TradingView's UB1!/ES1!/CL1!, so values can "
@@ -1615,14 +1614,22 @@ def fx_breadth_blocks(R, base="USD", horizon=21, trend_win=63):
 
 
 # ---- Multi-Factor Return Attribution (stock = market + sector + sub-sector + idiosyncratic)
-def mfra_blocks(R, stock="ORCL", sector="XLK", sub="IGV", market="SPY", N=21, roll=5):
-    px = pd.concat([R["yf:" + s].rename(k) for k, s in
-                    [("y", stock), ("m", market), ("s", sector), ("u", sub)]], axis=1)
+FACTOR_STOCKS = [  # (ticker, name, group, sector ETF, sub-sector ETF)
+    ("MSFT", "Microsoft", "Hyperscalers", "XLK", "IGV"), ("AMZN", "Amazon", "Hyperscalers", "XLY", "FDN"),
+    ("GOOGL", "Alphabet", "Hyperscalers", "XLC", "FDN"), ("META", "Meta", "Hyperscalers", "XLC", "FDN"),
+    ("ORCL", "Oracle", "Hyperscalers", "XLK", "IGV"),
+    ("ASML", "ASML", "Semi equipment (SPE)", "XLK", "SMH"), ("AMAT", "Applied Materials", "Semi equipment (SPE)", "XLK", "SMH"),
+    ("LRCX", "Lam Research", "Semi equipment (SPE)", "XLK", "SMH"), ("KLAC", "KLA", "Semi equipment (SPE)", "XLK", "SMH")]
+FACTOR_EXTRA_YF = sorted({t for t, *_ in FACTOR_STOCKS} | {x for *_, s1, s2 in FACTOR_STOCKS for x in (s1, s2)} | {"SPY"})
+MFRA_COL = {"Market": "#00F0FF", "Sector": "#FF9100", "Sub-sector": "#39FF14", "Idiosyncratic": "#FF00FF"}
+
+
+def mfra(R, stock, sector, sub, market="SPY", N=21):
+    px = pd.concat([R["yf:" + s].rename(k) for k, s in [("y", stock), ("m", market), ("s", sector), ("u", sub)]], axis=1)
     px = px[px.index.dayofweek < 5].dropna()
     r = px.pct_change().fillna(0)
     F = pd.DataFrame({"Market": r.m, "Sector": r.s - r.m, "Sub-sector": r.u - r.s})
-    Y = r.y.values
-    Xa = np.column_stack([np.ones(len(F)), F.values])
+    Y, Xa = r.y.values, np.column_stack([np.ones(len(F)), F.values])
     B = np.full((len(F), 4), np.nan)
     r2 = pd.Series(np.nan, index=F.index)
     for i in range(N, len(F)):
@@ -1632,31 +1639,81 @@ def mfra_blocks(R, stock="ORCL", sector="XLK", sub="IGV", market="SPY", N=21, ro
         sst = ((yi - yi.mean()) ** 2).sum()
         r2.iloc[i] = 1 - ((yi - Xi @ b) ** 2).sum() / sst if sst > 0 else np.nan
     contrib = pd.DataFrame(B[:, 1:] * F.values * 100, index=F.index, columns=F.columns)
-    total = r.y * 100
-    resid = total - contrib.sum(axis=1, min_count=3)
-    roll_c = contrib.rolling(roll).sum()
-    roll_r = resid.rolling(roll).sum()
-    roll_t = total.where(contrib.notna().all(axis=1)).rolling(roll).sum()
-    cols = {"Market": "#00F0FF", "Sector": "#FF9100", "Sub-sector": "#39FF14"}
-    last = {k: float(roll_c[k].iloc[-1]) for k in cols} | {"Idiosyncratic": float(roll_r.iloc[-1])}
+    total = (r.y * 100).where(contrib.notna().all(axis=1))
+    contrib["Idiosyncratic"] = total - contrib.sum(axis=1, min_count=3)
+    betas = pd.DataFrame(B[:, 1:], index=F.index, columns=["Market", "Sector", "Sub-sector"])
+    return contrib, total, betas, r2
+
+
+def mfra_option(R, stock, name, sector, sub, market="SPY", N=21, roll=5, start="2022-01-01"):
+    contrib, total, betas, r2 = mfra(R, stock, sector, sub, market, N)
+    roll_c, roll_t = contrib.rolling(roll).sum(), total.rolling(roll).sum()
+    last = {k: float(roll_c[k].iloc[-1]) for k in MFRA_COL}
     top = max(last, key=lambda k: abs(last[k]))
-    chart = stack_block("mfra", f"Multi-Factor Return Attribution · {stock}",
-                        [(k, cols[k], roll_c[k]) for k in cols] + [("Idiosyncratic", "#FF00FF", roll_r)], roll_t,
-                        source=f"Yahoo Finance ({stock}, {sector}, {sub}, {market}) · port of your Pine 'Multi-Factor "
-                               f"Return Attribution' v3 · {N}-day rolling OLS, {roll}-day rolling sums",
-                        info=f"{stock}'s {roll}-day return split into broad market ({market}), sector ({sector} minus "
-                             f"market), sub-sector ({sub} minus sector) and what is left — the company-specific part. "
-                             "Factors are orthogonalised by differencing, betas from a rolling regression with an "
-                             "intercept.",
-                        current=dict(name=f"{roll}d {roll_t.iloc[-1]:+.2f}% · top {top} {last[top]:+.2f}% · R² "
-                                          f"{r2.iloc[-1]:.2f}", color=cols.get(top, "#FF00FF")),
-                        total_name=f"{stock} {roll}d return %",
-                        extra_panes=[dict(height=110, title="Rolling betas", series=[
-                            dict(type="line", name="β market", color="#00F0FF", data=ser(pd.Series(B[:, 1], F.index), 2)),
-                            dict(type="line", name="β sector", color="#FF9100", data=ser(pd.Series(B[:, 2], F.index), 2)),
-                            dict(type="line", name="β sub-sector", color="#39FF14",
-                                 data=ser(pd.Series(B[:, 3], F.index), 2))])])
-    return [chart]
+    cum = contrib[contrib.index >= f"{contrib.index[-1].year}-01-01"].sum()
+    chart = dict(type="chart", id=f"mfra-{stock}", title=f"{name} ({stock}) · factor flows", window=365, wide=True,
+                 source=f"Yahoo Finance ({stock}, {sector}, {sub}, {market}) · {N}-day rolling OLS with intercept, "
+                        f"{roll}-day rolling sums",
+                 current=dict(name=f"{roll}d {roll_t.iloc[-1]:+.2f}% · top {top} {last[top]:+.2f}% · R² {r2.iloc[-1]:.2f}",
+                              color=MFRA_COL[top]),
+                 info=f"{name}'s {roll}-day return split into four flows: the broad market ({market}), its sector "
+                      f"({sector} minus the market), its sub-industry ({sub} minus the sector) and the idiosyncratic "
+                      "remainder — company-specific news and fundamental flows. Factors are made independent by "
+                      "differencing; betas come from a rolling regression.",
+                 panes=[dict(height=230, series=[
+                            dict(type="stack", components=[dict(name=k, color=c, data=ser(roll_c[k], 2, start))
+                                                           for k, c in MFRA_COL.items()]),
+                            dict(type="line", name=f"{stock} {roll}d return %", color=C["white"], data=ser(roll_t, 2, start),
+                                 zero=True)]),
+                        dict(height=110, title="Rolling betas", series=[
+                            dict(type="line", name=f"β {k.lower()}", color=MFRA_COL[k], data=ser(betas[k], 2, start),
+                                 width=1.4) for k in betas.columns]),
+                        dict(height=60, series=[dict(type="line", name="R²", color="#00B0FF", data=ser(r2, 2, start),
+                                                     width=1.2)])])
+
+    def row(k):
+        cells = [dict(text=f"{contrib[k].rolling(w).sum().iloc[-1]:+.2f}",
+                      color=C["green"] if contrib[k].rolling(w).sum().iloc[-1] >= 0 else C["red"]) for w in (5, 21)]
+        cells.append(dict(text=f"{cum[k]:+.1f}", color=C["green"] if cum[k] >= 0 else C["red"]))
+        cells.append(dict(text=f"{betas[k].iloc[-1]:+.2f}" if k in betas else "", dim=True))
+        return dict(name=k, color=MFRA_COL[k], cells=cells)
+    rows = [row(k) for k in MFRA_COL]
+    rows.append(dict(name="Total return", cells=[dict(text=f"{total.rolling(5).sum().iloc[-1]:+.2f}"),
+                                                 dict(text=f"{total.rolling(21).sum().iloc[-1]:+.2f}"),
+                                                 dict(text=f"{total[total.index >= f'{total.index[-1].year}-01-01'].sum():+.1f}"),
+                                                 dict(text=f"R² {r2.iloc[-1]:.2f}", dim=True)]))
+    tbl = dict(type="table", id=f"mfra-{stock}-t", title=f"{stock} · attribution snapshot (% points)",
+               head=["Flow", "5d", "21d", "YTD", "β now"], rows=rows,
+               source="Sums of daily contributions (simple, not compounded)")
+    idio21 = float(contrib["Idiosyncratic"].rolling(21).sum().iloc[-1])
+    return dict(label=f"{name} ({stock})", blocks=[chart, tbl]), dict(stock=stock, name=name, idio21=idio21,
+                                                                     tot21=float(total.rolling(21).sum().iloc[-1]),
+                                                                     top=top, r2=float(r2.iloc[-1]))
+
+
+def sec_factors(R):
+    opts, summ = [], []
+    for t, name, grp, s1, s2 in FACTOR_STOCKS:
+        o, sm = mfra_option(R, t, name, s1, s2)
+        o["label"] = f"{grp} · {o['label']}"
+        opts.append(o)
+        summ.append((grp, sm))
+    sw = dict(type="switch", id="factor-switch", label="Stock", options=opts,
+              note="Hyperscalers: sub-industry = software (IGV) or internet (FDN). SPE: sub-industry = semiconductors (SMH).")
+    rows = [dict(name=f"{sm['name']} ({sm['stock']})", color="#00F0FF" if g == "Hyperscalers" else "#39FF14",
+                 cells=[dict(text=f"{sm['tot21']:+.1f}", color=C["green"] if sm["tot21"] >= 0 else C["red"]),
+                        dict(text=f"{sm['idio21']:+.1f}", color=C["green"] if sm["idio21"] >= 0 else C["red"]),
+                        dict(text=sm["top"], color=MFRA_COL[sm["top"]]), dict(text=f"{sm['r2']:.2f}", dim=True)])
+            for g, sm in summ]
+    overview = dict(type="table", id="factor-overview", title="All names · last 21 days",
+                    head=["Stock", "Return %", "Idiosyncratic %", "Biggest flow (5d)", "R²"], rows=rows, wide=True,
+                    source="Idiosyncratic = what the market, sector and sub-industry do not explain")
+    sec = dict(id="factors", num="10", title="Factor flows · hyperscalers & chip equipment",
+               intro="Single-stock return attribution for the AI capex chain: the hyperscalers spending the money and "
+                     "the semiconductor production equipment (SPE) makers it flows to. Each name's moves are split into "
+                     "market, sector, sub-industry and company-specific flows. Pick a stock from the dropdown.",
+               blocks=[overview, sw])
+    return sec
 
 
 # ---- CS Momentum (vol-scaled), base vs a list — returns latest values per compare and the full frame
@@ -1719,9 +1776,9 @@ def sec_cfmodels(R):
     q = pd.concat([cyc_m, str_m], axis=1).dropna().resample("QE").mean()
     nq = int(((q.iloc[:, 0] >= 1.0) & (q.iloc[:, 1] <= -1.5))[q.index >= "1990-01-01"].sum())
     start = "1990-01-01"
-    blocks.append(dict(type="chart", id="cf-fed", title="Model 1 · Fed restrictiveness: cyclical vs structural",
+    blocks.append(dict(type="chart", id="cf-fed", title="Fed stance · tight on inflation, loose on growth?",
                        window=365 * 12, wide=True,
-                       source="FRED (DFF, CPILFESL, GDP) · method: Capital Flows 'CFR Fed Restrictiveness' · monthly",
+                       source="FRED (DFF, CPILFESL, GDP) · monthly averages",
                        current=dict(name=f"Cyclical {cyc:+.2f} · Structural {stru:+.2f} · "
                                          f"{'TIGHT on inflation & LOOSE on growth' if tight and loose else 'not both'}",
                                     color="#FFE81A" if tight and loose else C["gray"]),
@@ -1738,7 +1795,7 @@ def sec_cfmodels(R):
                                        data=ser(cyc_m, 2, start), zero=True, levels=[dict(price=1.0, color="#3D8BFF")]),
                                   dict(type="line", name="Structural: policy − nominal GDP", color="#FF3DCB",
                                        data=ser(str_m, 2, start), levels=[dict(price=-1.5, color="#FF3DCB")])])]))
-    blocks.append(dict(type="table", id="cf-fed-t", title="Model 1 · readout", head=["", "Today"], rows=[
+    blocks.append(dict(type="table", id="cf-fed-t", title="Fed stance · today", head=["", "Today"], rows=[
         dict(name="Policy rate (effective fed funds)", cells=[dict(text=f"{p_now:.2f}")]),
         dict(name="Core CPI, year on year", cells=[dict(text=f"{c_now:.2f}")]),
         dict(name="Nominal GDP, year on year", cells=[dict(text=f"{g_now:.2f}")]),
@@ -1758,10 +1815,10 @@ def sec_cfmodels(R):
     d_now = float(davg.iloc[-1])
     dtxt = ["Broad tightening", "Mixed", "Broad widening"]
     dcol = ["#2BFF5E", C["gray"], "#FF3B4E"]
-    blocks.append(dict(type="chart", id="cf-credit", title="Model 2 · credit diffusion: how far has stress spread?",
+    blocks.append(dict(type="chart", id="cf-credit", title="Credit stress · how far has it spread?",
                        window=365 * 2, wide=True,
-                       source="FRED · ICE BofA option-adjusted spreads by rating (AAA…CCC, HY index) · method: Capital "
-                              "Flows 'CFR Credit Diffusion' · windows 5/20/60/120 days",
+                       source="FRED · ICE BofA option-adjusted spreads by rating (AAA…CCC, HY index) · windows 5/20/60/120 "
+                              "days",
                        current=dict(name=f"Diffusion {d_now:.0f}% · {dtxt[int(dreg.iloc[-1])]} · HY {hy.iloc[-1]:.0f}bp · "
                                          f"CCC−BB {cccbb.iloc[-1]:.0f}bp", color=dcol[int(dreg.iloc[-1])]),
                        info="Level tells you where credit stress is; diffusion tells you how far it has spread. "
@@ -1791,7 +1848,7 @@ def sec_cfmodels(R):
              dict(name="High yield spread", cells=[dict(text=f"{hy.iloc[-1]:.0f} bp")]),
              dict(name="CCC minus BB", cells=[dict(text=f"{cccbb.iloc[-1]:.0f} bp")])]
     tiers = [dict(text=f"{t} {sp[t].iloc[-1] * 100:.0f}", dim=True) for t in CREDIT_TIERS]
-    blocks.append(dict(type="table", id="cf-credit-t", title="Model 2 · readout", head=["", "Today"], rows=rows,
+    blocks.append(dict(type="table", id="cf-credit-t", title="Credit stress · today", head=["", "Today"], rows=rows,
                        source=f"Spreads as of {sp.index[-1]:%d %b %Y} (bp): " +
                               " · ".join(f"{t} {sp[t].iloc[-1] * 100:.0f}" for t in CREDIT_TIERS)))
 
@@ -1811,10 +1868,10 @@ def sec_cfmodels(R):
     r3col = ["#2BFF5E", "#FF3B4E", "#3D8BFF", "#FFE81A"]
     a_now, r_now, i_now = float(avgc.iloc[-1]), int(reg3.dropna().iloc[-1]), float(idxret.dropna().iloc[-1])
     a_prev = float(avgc.iloc[-1 - L])
-    blocks.append(dict(type="chart", id="cf-rotation", title="Model 3 · rotation vs risk-off (sector correlation)",
+    blocks.append(dict(type="chart", id="cf-rotation", title="Sector rotation vs risk-off",
                        window=365 * 2, wide=True,
-                       source="Yahoo Finance (11 SPDR sector ETFs, S&P 500) · method: Capital Flows 'CFR Rotation vs "
-                              "Risk-Off' · 20-day window, thresholds 0.25 / 0.45",
+                       source="Yahoo Finance (11 SPDR sector ETFs, S&P 500) · 20-day window, "
+                              "thresholds 0.25 / 0.45",
                        current=dict(name=f"{r3txt[r_now]} ({run_length(reg3)}d) · avg ρ {a_now:.2f} (was {a_prev:.2f} "
                                          f"20d ago) · S&P 20d {i_now:+.1f}%", color=r3col[r_now]),
                        info="The average correlation of daily returns across all 55 pairs of the 11 S&P sectors over "
@@ -1829,7 +1886,7 @@ def sec_cfmodels(R):
                                                                   dict(price=0.45, color="#FF3B4E")]),
                                   dict(type="line", name="S&P 500 20d return %", color=C["gray"], data=ser(idxret, 2),
                                        scale="left", width=1)])]))
-    blocks.append(dict(type="table", id="cf-rotation-t", title="Model 3 · readout", head=["", "Today"], rows=[
+    blocks.append(dict(type="table", id="cf-rotation-t", title="Sector rotation · today", head=["", "Today"], rows=[
         dict(name=f"Sector correlation, {L} days", cells=[dict(text=f"{a_now:.2f}")]),
         dict(name="Are sectors moving against each other?", cells=[yesno(a_now <= 0.25, "", "#2BFF5E", "#FFE81A")]),
         dict(name="Are sectors moving together?", cells=[yesno(a_now >= 0.45, "", "#FF8A1F", "#FFE81A")]),
@@ -1838,13 +1895,14 @@ def sec_cfmodels(R):
         dict(name="Regime", cells=[dict(text=r3txt[r_now], bg=r3col[r_now], color="#000")])],
         source="Sector prices are not dividend-adjusted here, so payout days add a little noise"))
 
+    parts = {"policy": blocks[0:2], "cross": blocks[2:4], "equities": blocks[4:6]}
     sec = dict(id="cfmodels", num="10", title="Capital Flows models",
                intro="The three public-data models from the Capital Flows Substack post 'Is The Fed Blowing Up The "
                      "Credit Markets?' (14 Dec 2026), rebuilt in Python from the methods described there and "
                      "refreshed with the rest of the dashboard: where the Fed sits against inflation and growth, how "
                      "far credit stress has spread, and whether sectors are rotating or trading as one.",
                blocks=blocks)
-    return sec, dict(both=tight and loose, diff=d_now, dreg=dtxt[int(dreg.iloc[-1])], dcol=dcol[int(dreg.iloc[-1])],
+    return parts, dict(both=tight and loose, diff=d_now, dreg=dtxt[int(dreg.iloc[-1])], dcol=dcol[int(dreg.iloc[-1])],
                      rot=r3txt[r_now], rcol=r3col[r_now], avgc=a_now)
 
 
@@ -1880,11 +1938,11 @@ def summary(rates_m, curve_codes, cross, gold_m, R, eq=None, storm=None, cf=None
         items.append(dict(label="S&P regime", value=QUAD[eq["quad"]], color=QUAD_COL[eq["quad"]],
                           sub=f"ES {eq['spx'].iloc[-1]:,.0f} · 20d {eq['ret20']:+.1f}%", href="#equities"))
     if storm:
-        items.append(dict(label="Storm COV", value=storm["reg_txt"].split(" (")[0], color=storm["reg_col"],
+        items.append(dict(label="Bond·stock·oil", value=storm["reg_txt"].split(" (")[0], color=storm["reg_col"],
                           sub=f"COV {storm['cov']:.2f} · UB vol {storm['natr'].lower()}", href="#storm"))
     if cf:
         items.append(dict(label="Sector regime", value=cf["rot"], color=cf["rcol"],
-                          sub=f"avg ρ {cf['avgc']:.2f} · credit {cf['dreg'].lower()} {cf['diff']:.0f}%", href="#cfmodels"))
+                          sub=f"avg ρ {cf['avgc']:.2f} · credit {cf['dreg'].lower()} {cf['diff']:.0f}%", href="#equities"))
     be = R["fred:DGS10"] - R["fred:DFII10"]
     be = be.dropna()
     items.append(dict(label="10Y breakeven", value=f"{be.iloc[-1]:.2f}%",
@@ -1893,6 +1951,186 @@ def summary(rates_m, curve_codes, cross, gold_m, R, eq=None, storm=None, cf=None
 
 
 # ----------------------------------------------------------------------------
+# ----------------------------------------------------------------------------
+# Public-facing titles and "How to read" notes (shown under every block)
+# ----------------------------------------------------------------------------
+SECTION_TEXT = {
+    "storm": dict(title="Bonds · stocks · oil",
+                  intro="How the long bond, the S&P 500 and crude oil are trading against each other: whether one macro "
+                        "factor is moving all three, whether bond volatility is building, which asset has momentum, "
+                        "and the trend state of the main futures. Built on free daily futures data, refreshed every few "
+                        "hours."),
+}
+
+BLOCK_TEXT = {
+    "r10-chart": dict(read="Start with the shaded direction regime on the yield. Then check whether volatility and "
+                           "positioning agree with it: when all three point the same way, moves tend to extend; when "
+                           "they disagree, expect chop or a reversal."),
+    "fedwatch": dict(read="Read across each row: the bars show the probability of each rate outcome at that meeting. "
+                          "Compare the implied rate with today's to see how many cuts or hikes the market is pricing."),
+    "ff-strip": dict(read="Solid bars are today's priced path, pale bars an earlier date. Bars lower than before mean "
+                          "the market has added cuts; higher means it has priced them out."),
+    "corridor": dict(read="Watch SOFR relative to IORB. SOFR sitting at or above IORB signals tight funding (reserves "
+                          "getting scarce); comfortably below means liquidity is ample."),
+    "cf-fed": dict(read="Blue line above +1 = policy is tight relative to inflation. Pink line below −1.5 = policy is "
+                        "loose relative to nominal growth. Yellow shading marks the rare periods when both are true at "
+                        "once — historically stress shows up in pockets (weak balance sheets) rather than across the "
+                        "whole economy."),
+    "cf-fed-t": dict(read="Each YES/NO answers one condition with today's data. Two YES answers = the 'tight on "
+                          "inflation, loose on growth' regime is in force."),
+    "curve-complex": dict(read="Solid lines are today, dashed lines a month ago. The gap between nominal and real at "
+                               "each maturity is breakeven inflation; watch which line has shifted the most."),
+    "curve-decomp": dict(read="Each bar is one maturity's yield change, split into real yield (growth / policy) and "
+                              "breakeven (inflation). Real-led rises tighten financial conditions; breakeven-led rises "
+                              "are an inflation scare."),
+    "ratedecomp10": dict(title="10Y yield change · real vs inflation (3 months)",
+                         read="The white line is the 10Y yield change over the last 63 trading days. Blue bars are the "
+                              "part from real yields, copper bars the part from inflation expectations; they always add "
+                              "up to the white line. The lower pane shows the real share: above 50% the move is about "
+                              "growth and policy, below 50% it is about inflation."),
+    "ratedecomp10-t": dict(read="Read down the rows from short to long windows: if the driver flips between real and "
+                                "inflation, the latest move is a change of story rather than a continuation."),
+    "ratedecomp5": dict(title="5Y yield change · real vs inflation (3 months)",
+                        read="Same as the 10Y chart, for the 5-year — closer to the policy outlook, so real-yield moves "
+                             "here usually reflect changing expectations for the Fed."),
+    "ratedecomp5-t": dict(read="Compare with the 10Y table: inflation driving the 5Y but not the 10Y points to a "
+                               "near-term price shock rather than a long-run inflation problem."),
+    "curve-matrix": dict(read="Each cell is the current regime of one spread. Scan for agreement: if most cells show "
+                              "the same regime, the curve is moving as one story."),
+    "curve-trans": dict(read="Given today's 2s10s regime, these bars show what regime followed 20 trading days later "
+                             "in the past. Use it as base rates, not a forecast."),
+    "curve-ribbons": dict(read="Line = the spread level; shading underneath = its regime at the time. Long runs of one "
+                               "colour mark persistent trends; rapid flips mean a range-bound curve."),
+    "xasset-timeline": dict(read="Each day is sorted by the direction of stocks, yields and the dollar. Persistent "
+                                 "colour blocks are stable macro regimes; frequent changes mean markets lack a theme."),
+    "cfr-cov": dict(title="Stocks, 10Y yield and dollar · vol-adjusted moves and co-movement",
+                    read="Upper pane: each line is a 20-day move in units of its own volatility (±2 is large), so the "
+                         "three assets are comparable. Lower pane: average correlation between them — above 0.6 one "
+                         "macro story is driving all three; below 0.3 each is trading on its own news."),
+    "cfr-cov-t": dict(read="Green cells move together, red cells move in opposite directions; the stronger the colour, "
+                           "the tighter the link. VA-RET is the volatility-adjusted 20-day move."),
+    "cf-credit": dict(read="Orange area = share of rating buckets (AAA to CCC) whose spreads are wider than 5, 20, 60 "
+                           "and 120 days ago. Above 75 (red) the widening is broad-based — contagion. Below 25 (green) "
+                           "spreads are tightening across the board. The lower pane shows the high-yield spread and the "
+                           "CCC−BB gap, which tells you whether the weakest borrowers are being hit hardest."),
+    "cf-credit-t": dict(read="7 of 7 on every window means every rating tier is wider — stress has spread beyond the "
+                             "riskiest borrowers. Watch the investment-grade tiers in the source line: when they widen "
+                             "too, the problem is systemic."),
+    "eq-attr": dict(title="S&P 500 futures · how much is global rates?",
+                    read="Bars split the S&P's 20-day return into the parts explained by US, German, Japanese and UK "
+                         "10Y yield moves, plus a grey residual for everything else. A small residual and high R² mean "
+                         "equities are trading on rates; a large residual means company or sector news dominates."),
+    "eq-attr-t": dict(read="β is the sensitivity to each yield over the last 60 days; 'Contrib' is how many % points of "
+                           "the 20-day return that yield explains."),
+    "eq-stockbond": dict(read="Top ribbon: which quadrant stocks and bonds are in. Stocks down with bonds up = flight "
+                              "to quality; both down = a rates or inflation shock. Lower pane compares their moves on a "
+                              "volatility-adjusted basis."),
+    "eq-sectors": dict(read="Bars show how many % points each sector added to the S&P's 1-month move; tall single "
+                            "colours mean the index is being carried (or dragged) by one sector."),
+    "eq-breadth": dict(read="Breadth falling while the index holds up = narrow leadership (fragile). High dispersion "
+                            "means sectors are diverging — a stock-picker's market."),
+    "eq-rrg": dict(read="Right = stronger than the S&P; up = gaining momentum. Sectors rotate clockwise: improving "
+                        "(top-left) → leading (top-right) → weakening (bottom-right) → lagging (bottom-left)."),
+    "eq-csm": dict(title="Tech (XLK) momentum vs the market and other sectors",
+                   read="Each line is tech's volatility-adjusted 20-day momentum minus another ETF's. Above zero, tech "
+                        "is outperforming it; lines falling through zero together signal rotation out of tech."),
+    "eq-ranks": dict(title="Tech (XLK) vs every sector · today",
+                     read="Green bars: tech is ahead of that sector; red: tech is behind. Tech behind most sectors "
+                          "means leadership has rotated elsewhere."),
+    "cf-rotation": dict(read="Yellow line = average correlation between the 11 S&P sectors over 20 days. Green zone "
+                             "(≤ 0.25): sectors move independently — money is rotating, the index can stay calm. Above "
+                             "0.45 everything trades as one: red shading if the index is falling (risk-off), blue if "
+                             "rising (melt-up)."),
+    "cf-rotation-t": dict(read="The four questions build the regime: are sectors moving together, is that rising, "
+                               "and which way is the index going."),
+    "gold-chart": dict(read="Same three angles as the 10Y: direction (shading), volatility and positioning. Agreement "
+                            "across all three marks the strongest trends."),
+    "gold-attr": dict(read="Bars split gold's recent return into the dollar, real yields and a residual. A growing "
+                           "residual means gold is trading on flows (central banks, ETFs, geopolitics) rather than "
+                           "macro."),
+    "fx-breadth": dict(title="Dollar breadth · is the dollar moving, or everyone else?",
+                       read="Breadth counts how many of six major currencies the dollar beat over a month (+6 = all). "
+                            "Share of movement above 50% means the dollar itself is driving FX; below 50% the other "
+                            "currencies are. Top ribbon combines the two: 'base-driven' is a genuine dollar trend."),
+    "fx-breadth-t": dict(read="Each cross's move is split into the dollar's own strength and the other currency's. A "
+                              "high dollar share across the board confirms a broad dollar move."),
+    "fx-carry-attr": dict(title="S&P 500 futures · how much is FX carry?",
+                          read="Bars split the S&P's 20-day return into parts explained by carry currencies (AUDJPY, "
+                               "MXNJPY, AUDUSD), the dollar and USDJPY. Large carry contributions mean stocks are "
+                               "trading as a risk-appetite / funding story; a dominant grey residual means they are not."),
+    "fx-carry-attr-t": dict(read="β is the 60-day sensitivity to each currency; 'Contrib' is its share of the 20-day "
+                                 "return in % points."),
+    "fx-eurusd": dict(read="When spot follows the yield-differential lines, rates explain the pair; a widening gap "
+                           "between them is a dislocation that tends to close."),
+    "fx-usdjpy": dict(read="When spot follows the yield-differential lines, rates explain the pair; a widening gap "
+                           "between them is a dislocation that tends to close."),
+    "fx-gbpusd": dict(read="When spot follows the yield-differential lines, rates explain the pair; a widening gap "
+                           "between them is a dislocation that tends to close."),
+    "fx-audusd": dict(read="AUD is modelled on commodities and equities; the residual is the part of the move those "
+                           "drivers cannot explain."),
+    "storm-covr": dict(title="Bond–stock–oil co-movement regime",
+                       read="Lower pane: average correlation between the long bond, S&P and crude. Above 0.6 (purple "
+                            "shading) one macro factor is moving all three — diversification is weak. Below 0.3 "
+                            "(yellow) they are decoupled. The thin lines show which pair is driving it."),
+    "storm-cov": dict(title="Bond, stock and oil · vol-adjusted moves",
+                      read="Each line is a 20-day move in units of its own volatility, so a +2 in bonds and a +2 in oil "
+                           "are equally large. Lines far apart in opposite directions = strong relative trends."),
+    "storm-cov-mx": dict(read="Green = moving together, red = opposite directions; stronger colour = stronger link."),
+    "storm-natr": dict(title="Long-bond volatility regime",
+                       read="Volatility of the long-bond future rescaled to −1…+1 within its recent range. Above zero "
+                            "= high volatility, below = low; rising = expanding. 'Low & expanding' (pink) is the early "
+                            "warning that calm is ending."),
+    "storm-natr-ladder": dict(title="Long-bond volatility · all horizons",
+                              read="Read top (5 days) to bottom (50 days). Short horizons turning before long ones is "
+                                   "how a volatility regime change starts."),
+    "storm-cso": dict(title="Bonds vs stocks and oil · relative momentum",
+                      read="Above zero the long bond is outperforming that asset on a volatility-adjusted basis. Green "
+                           "shading = bonds beating both stocks and oil (defensive tone); red = lagging both (risk-on "
+                           "or inflation tone)."),
+    "storm-pema": dict(title="Trend board · state and next flip level",
+                       read="GREEN = price is running above its trend (20-day EMA) by more than usual; RED = below. "
+                            "'Next flip' is the closing price that would switch the state tomorrow — the closer it is, "
+                            "the more fragile the trend."),
+    "storm-csmom": dict(title="S&P 500 vs index and commodity futures · momentum & correlation",
+                        read="Top: S&P momentum minus each future's (above zero = S&P ahead). Bottom: price correlation "
+                             "with each — falling correlation with Nasdaq or Russell means leadership inside the market "
+                             "is splitting."),
+    "factor-overview": dict(read="Return is each stock's last 21 days. 'Idiosyncratic' is the part the market, sector "
+                                 "and sub-industry do not explain — large values mean company-specific news or flows "
+                                 "are driving the stock."),
+}
+
+
+def apply_public_text(sections):
+    import re
+    pat = re.compile(r"\s*·?\s*(ports? of your Pine[^·]*|method: Capital Flows[^·]*)", re.I)
+    for s in sections:
+        t = SECTION_TEXT.get(s["id"])
+        if t:
+            s.update(t)
+
+        def fix(b):
+            if b.get("source"):
+                b["source"] = pat.sub("", b["source"]).strip(" ·")
+            for k, v in BLOCK_TEXT.get(b.get("id"), {}).items():
+                b[k] = v
+            if b.get("type") == "switch":
+                for o in b["options"]:
+                    for x in o["blocks"]:
+                        fix(x)
+                        if x["type"] == "chart" and not x.get("read"):
+                            x["read"] = ("Bars split the stock's 5-day return into market, sector, sub-industry and "
+                                         "company-specific (magenta) flows; the white line is the actual return. Large "
+                                         "magenta bars mean the stock is moving on its own news. Middle pane: betas — "
+                                         "a sector beta well above 1 means the stock amplifies its sector's moves.")
+                        if x["type"] == "table" and not x.get("read"):
+                            x["read"] = ("YTD shows which flow has driven the year; compare 5d with 21d to see whether "
+                                         "the recent driver is new.")
+        for b in s["blocks"]:
+            fix(b)
+    return sections
+
+
 def main():
     t0 = time.time()
     old = json.loads(OUT.read_text(encoding="utf-8")) if OUT.exists() else {}
@@ -1928,7 +2166,16 @@ def main():
     ctx["gold"] = build("gold", sec_gold, R)
     build("fx", sec_fx, R)
     ctx["storm"] = build("storm", sec_storm, R)
-    ctx["cf"] = build("cfmodels", sec_cfmodels, R)
+    try:
+        parts, ctx["cf"] = sec_cfmodels(R)
+        for sec_ in sections:
+            bl = sec_["blocks"]
+            sec_["blocks"] = [x for x in bl if x["type"] != "note"] + parts.get(sec_["id"], []) + \
+                [x for x in bl if x["type"] == "note"]
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+        ctx["cf"] = None
+    build("factors", sec_factors, R)
 
     try:
         tape = summary(ctx["rates"], ctx["curve"], ctx["cross"], ctx["gold"], R, ctx.get("eq"), ctx.get("storm"), ctx.get("cf"))
@@ -1940,8 +2187,9 @@ def main():
         print("Every section failed — keeping the previous data.json", file=sys.stderr)
         sys.exit(1)
 
-    order = ["rates-regime", "policy", "decomp", "curve", "cross", "equities", "gold", "fx", "storm", "cfmodels"]
+    order = ["rates-regime", "policy", "decomp", "curve", "cross", "equities", "gold", "fx", "storm", "factors"]
     sections.sort(key=lambda s: order.index(s["id"]))
+    apply_public_text(sections)
     now = dt.datetime.now(dt.timezone.utc)
     data = dict(
         updated=now.strftime("%Y-%m-%dT%H:%MZ"),

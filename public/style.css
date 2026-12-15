@@ -238,3 +238,18 @@ svg .ax { stroke: #15191f; }
 table.gt td.gc { text-align: center; font-variant-numeric: tabular-nums; color: #e6edf3; border-radius: 3px; }
 table.gt td.gc.dim { color: #6b7684; }
 table.gt { border-collapse: separate; border-spacing: 3px; }
+
+/* dropdown block */
+.card.switch { background: transparent; border: 0; padding: 0; }
+.switch-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
+.switch-head label { display: flex; align-items: center; gap: 10px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #8a94a0; }
+.switch-sel { background: #0e1115; color: #e6edf3; border: 1px solid var(--sec, #3b8cff); border-radius: 6px; padding: 7px 10px; font: inherit; font-size: 14px; text-transform: none; letter-spacing: 0; min-width: 240px; }
+.switch-note { font-size: 12px; color: #6b7684; }
+.switch-grid[hidden] { display: none; }
+@media (max-width: 640px) { .switch-sel { min-width: 0; width: 100%; } .switch-head label { width: 100%; } }
+
+/* visible "How to read" note under each block title */
+.howto { margin: 2px 0 10px; padding: 8px 11px; border-left: 2px solid var(--sec, #3b8cff); background: rgba(255,255,255,.025);
+  font-size: 13px; line-height: 1.5; color: #b8c2cc; border-radius: 0 4px 4px 0; }
+.howto b { color: var(--sec, #3b8cff); font-weight: 600; letter-spacing: .02em; }
+@media (max-width: 640px) { .howto { font-size: 12.5px; padding: 7px 9px; } }

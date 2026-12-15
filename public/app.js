@@ -40,6 +40,7 @@
       b.current ? el("span", { class: "pill", style: `--c:${b.current.color}` }, b.current.name + (b.current.days != null ? ` · ${b.current.days}d` : "")) : null,
       extraHead || null);
     c.append(el("div", { class: "head" }, left, btn));
+    if (b.read) c.append(el("p", { class: "howto" }, el("b", {}, "How to read · "), b.read));
     if (info) c.append(info);
     return c;
   }
@@ -168,6 +169,8 @@
     };
     [60, 400, 1500].forEach((ms) => setTimeout(placeTitles, ms));
     new ResizeObserver(placeTitles).observe(box);
+    // charts first drawn while hidden (dropdown options) re-place their titles once they come into view
+    new IntersectionObserver((ents) => { if (ents.some((e) => e.isIntersecting)) setTimeout(placeTitles, 50); }).observe(box);
 
     const renderLegend = (t) => {
       legend.innerHTML = "";
@@ -441,7 +444,7 @@
   }
 
   // ---------------------------------------------------------------- page
-  const ACCENT = { storm: "#bf00ff", cfmodels: "#FFE81A", "rates-regime": "#3b8cff", policy: "#ff8a1f", decomp: "#1fd1ff", curve: "#ffc93c",
+  const ACCENT = { storm: "#bf00ff", factors: "#00F0FF", "rates-regime": "#3b8cff", policy: "#ff8a1f", decomp: "#1fd1ff", curve: "#ffc93c",
     cross: "#b07cff", gold: "#e8c547", fx: "#ff4d7a", equities: "#2ee6a6" };
   function tableBlock(b) {
     const c = card(b);
@@ -452,7 +455,30 @@
     const src = source(b); if (src) c.append(src);
     return c;
   }
-  const RENDER = { table: tableBlock, chart: chartBlock, dials: dialsBlock, fedwatch: fedwatchBlock, strip: stripBlock, xlines: xlinesBlock,
+  // dropdown: one option's blocks shown at a time, each option rendered the first time it is picked
+  function switchBlock(b) {
+    const wrap = el("div", { class: "card wide switch", id: b.id });
+    const sel = el("select", { class: "switch-sel", "aria-label": b.label || "Select" },
+      ...b.options.map((o, i) => el("option", { value: String(i) }, o.label)));
+    const holders = b.options.map(() => el("div", { class: "grid switch-grid", hidden: "" }));
+    const done = new Set();
+    const show = (i) => {
+      holders.forEach((h, j) => { h.hidden = j !== i; });
+      if (!done.has(i)) {
+        done.add(i);
+        for (const blk of b.options[i].blocks) {
+          const fn = RENDER[blk.type];
+          if (!fn) continue;
+          try { holders[i].append(fn(blk)); } catch (e) { console.error(blk.id, e); holders[i].append(el("div", { class: "card" }, `Could not draw ${blk.title || blk.id}.`)); }
+        }
+      }
+    };
+    sel.addEventListener("change", () => show(Number(sel.value)));
+    wrap.append(el("div", { class: "switch-head" }, el("label", {}, b.label || "Select", sel), b.note ? el("span", { class: "switch-note" }, b.note) : null), ...holders);
+    show(0);
+    return wrap;
+  }
+  const RENDER = { table: tableBlock, switch: switchBlock, chart: chartBlock, dials: dialsBlock, fedwatch: fedwatchBlock, strip: stripBlock, xlines: xlinesBlock,
     decomp: decompBlock, matrix: matrixBlock, rrg: rrgBlock, ranks: ranksBlock, transitions: transitionsBlock, heatmap: heatmapBlock,
     note: (b) => el("div", { class: "note-card" }, b.text) };
 
