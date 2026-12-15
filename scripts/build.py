@@ -204,6 +204,8 @@ def fetch_all():
               "EURUSD=X", "JPY=X", "GBPUSD=X", "AUDUSD=X", "ES=F", "ZN=F", "UB=F"] + list(SECTORS):
         jobs["yf:" + y] = (yahoo, (y,))
     jobs["ohlc:UB=F"] = (yahoo_ohlc, ("UB=F",))
+    for y in PINE_EXTRA_YF:
+        jobs["yf:" + y] = (yahoo, (y,))
     for f in CF_FRED_LONG:
         jobs["fred:" + f] = (fred, (f, "1988-01-01"))
     for f in CF_FRED:
@@ -602,7 +604,7 @@ def sec_decomp(R):
                        dict(type="line", name="Breakeven 10Y", color=C["orange"], data=ser(df["b10"]))])])
     return dict(id="decomp", num="03", title="Rate decomposition",
                 intro="Every yield split into real and inflation legs — which one is driving tells you what kind of "
-                      "move it is.", blocks=[complex_block, decomp, made_of, attr_chart(5), attr_chart(10)])
+                      "move it is.", blocks=[complex_block, decomp] + rate_decomp_blocks(df, 10) + rate_decomp_blocks(df, 5))
 
 
 CURVE_REG = ["Bull steepener", "Bull flattener", "Bear steepener", "Bear flattener", "Twist steepener",
@@ -786,7 +788,7 @@ def sec_cross(R, y10):
                 source="Yahoo Finance · FRED", info="Correlation of daily changes (yields in bp, others log returns).")
     return dict(id="cross", num="05", title="Cross-asset regimes & linkage",
                 intro="Equity, rates and dollar states through time, and how tightly the macro complex is moving "
-                      "together.", blocks=[timeline, linkage, heat]), dict(code=code, link=link)
+                      "together.", blocks=[timeline] + cfr_cov_blocks(R)[0]), dict(code=code, link=link, cov=cfr_cov_blocks(R)[1])
 
 
 def rolling_attr(y, X, win=120, horizon=20):
@@ -916,7 +918,17 @@ def sec_fx(R):
                        dict(name="S&P 500", color=C["green"], data=ser(comps["S&P 500"], 2)),
                        dict(name="Residual", color=C["gray"], data=ser(comps["Residual"], 2))]),
                    dict(type="line", name="20d return %", color=C["white"], data=ser(total, 2), zero=True)])]))
-    return dict(id="fx", num="08", title="FX · rate differentials",
+    br, _ = fx_breadth_blocks(R)
+    fxa, fxa_t = attr_section_block(
+        "fx-carry-attr", "ES · FX carry attribution (OLS/PCA)", R["yf:ES=F"],
+        {"AUDJPY": R["yf:AUDJPY=X"], "MXNJPY": R["yf:MXNJPY=X"], "AUDUSD": R["yf:AUDUSD=X"],
+         "DXY": R["yf:DX-Y.NYB"], "USDJPY": R["yf:JPY=X"]}, NEON[:5], n_pc=3,
+        src="Yahoo Finance · port of your Pine 'Storm OLS/PCA Attribution [FX]'",
+        info="The S&P future's 20-day return attributed to the FX carry complex — AUDJPY, MXNJPY, AUDUSD, the dollar "
+             "and USDJPY — through the top 3 principal components of their 60-day daily returns, mapped back to "
+             "per-pair betas. Big carry contributions mean equities are trading as a funding / risk-appetite story.")
+    blocks = br + [fxa, fxa_t] + blocks
+    return dict(id="fx", num="08", title="FX · breadth, carry & rate differentials",
                 intro="Each pair against its yield differentials, with the recent move attributed to the front end, "
                       "the curve and everything else.", blocks=blocks)
 
@@ -1101,11 +1113,40 @@ def sec_equities(R, curve_codes):
 
     note = dict(type="note", text="Not included from the original pack: SPX earnings vs valuation — it needs forward "
                                   "EPS estimates, which have no free daily source. Sector weights are approximate.")
+    gy = {"US10Y": R["fred:DGS10"], "DE10Y": R["bbk:10"], "JP10Y": R["jgb"]["10Y"], "GB10Y": R["boe"]["IUDMNZC"]}
+    attr, attr_t = attr_section_block(
+        "eq-attr", f"{spx_name} · global rates attribution (OLS/PCA)", es, gy, NEON[:4], n_pc=4,
+        src="Yahoo Finance (ES=F) · US Treasury · Bundesbank · Japan MoF · Bank of England · port of your Pine "
+            "'Storm OLS/PCA Attribution [RATES]'",
+        info="The S&P future's 20-day return attributed to moves in the US, German, Japanese and UK 10-year yields: "
+             "betas come from a 60-day regression of daily % changes (with intercept), and each yield's 20-day % "
+             "change times its beta is its contribution. The residual is everything the global rates complex does not "
+             "explain; stack + residual equals the actual return.")
+    csm = cs_momentum(R["yf:XLK"], {"SPY": R["yf:SPY"], "RSP": R["yf:RSP"],
+                                    **{k: R["yf:" + k] for k in SECTORS if k != "XLK"}})
+    lastm = csm.iloc[-1].sort_values(ascending=False)
+    ranks = dict(type="ranks", id="eq-ranks", title="Storm CS Momentum · Info Tech (XLK) vs the field",
+                 items=[dict(name=("XLK vs " + (SECTORS[k][0] if k in SECTORS else k)), value=round(float(v), 3),
+                             color=SECTORS[k][1] if k in SECTORS else C["white"]) for k, v in lastm.items()],
+                 source="Yahoo Finance · port of your Pine 'Storm CS Momentum' (US sector rotation preset) · "
+                        "volatility-scaled 20-bar return, σ over 20, EMA 2",
+                 info="Positive = XLK is outperforming that ETF per unit of its own volatility; negative = it is lagging.")
+    csm_chart = dict(type="chart", id="eq-csm", title="Storm CS Momentum · XLK vs SPY / RSP / sectors", window=365,
+                     wide=True, source=ranks["source"],
+                     current=dict(name=f"XLK beats {int((csm.iloc[-1] > 0).sum())} of {csm.shape[1]} · vs SPY "
+                                       f"{csm.SPY.iloc[-1]:+.2f} · vs RSP {csm.RSP.iloc[-1]:+.2f}", color=C["blue"]),
+                     info=ranks["info"],
+                     panes=[dict(height=240, series=[dict(type="line", name=("vs " + (SECTORS[k][0] if k in SECTORS else k)),
+                                                          color=SECTORS[k][1] if k in SECTORS else
+                                                          (C["white"] if k == "SPY" else C["gray"]),
+                                                          data=ser(csm[k], 2), width=(2 if k in ("SPY", "RSP") else 1),
+                                                          zero=(k == "SPY")) for k in csm.columns])])
+    mfra = mfra_blocks(R)
     sec = dict(id="equities", num="06", title="Equities",
                intro="Drilling into the equity leg of the cross-asset regime: what is driving the S&P, how it trades "
                      "against bonds, which sectors are carrying it, and where leadership is rotating.",
-               blocks=[attr, sbmap, sect, bd, rrg, ranks, note])
-    return sec, dict(spx=sb.es, quad=q, ret20=total.dropna().iloc[-1])
+               blocks=[attr, attr_t, sbmap, sect, bd, rrg, csm_chart, ranks] + mfra + [note])
+    return sec, dict(spx=sb.es, quad=q, ret20=float((es.iloc[-1] / es.iloc[-21] - 1) * 100))
 
 
 
@@ -1277,15 +1318,365 @@ def sec_storm(R):
                           dict(type="area", name="UB vs ES", color=C["green"], data=ser(m1, 2), zero=True),
                           dict(type="line", name="UB vs CL", color="#a3e635", data=ser(m2, 2), width=1.4)])])
 
+    # ---- PEMA / PEMA Threshold board
+    board = [("UB (Ultra bond)", R["yf:UB=F"], 2), ("ES (S&P)", R["yf:ES=F"], 2), ("NQ (Nasdaq)", R["yf:NQ=F"], 2),
+             ("RTY (Russell)", R["yf:RTY=F"], 1), ("Gold", R["yf:GC=F"], 1), ("Silver", R["yf:SI=F"], 3),
+             ("Crude", R["yf:CL=F"], 2), ("Dollar (DXY)", R["yf:DX-Y.NYB"], 3), ("US 10Y yield", R["fred:DGS10"], 3)]
+    prow = []
+    for name, sr, nd in board:
+        z, flip, _ = pema(sr)
+        zv, fv, cv = float(z.iloc[-1]), float(flip.iloc[-1]), float(sr.dropna().iloc[-1])
+        st = run_length((z > 0).astype(float).where(z.notna()))
+        prow.append(dict(name=name, cells=[
+            dict(text="GREEN" if zv > 0 else "RED", bg=("#00e67699" if zv > 0 else "#ff174499"), color="#fff"),
+            dict(text=f"{zv:+.2f}"), dict(text=f"{st}d", dim=True), dict(text=f"{cv:,.{nd}f}"),
+            dict(text=f"→ {'RED' if zv > 0 else 'GREEN'} @ {fv:,.{nd}f} ({(fv / cv - 1) * 100:+.2f}%)")]))
+    pema_t = dict(type="table", id="storm-pema", title="PEMA board · trend state & next flip price", rows=prow,
+                  head=["Market", "State", "Z", "Run", "Last", "Next flip"],
+                  source="Ports of your Pine 'PEMA' and 'PEMA Threshold': z-score of (close − EMA20) over 20 bars, "
+                         "green above 0 / red below; flip = the close that would put the next bar's z at 0")
+    # ---- CS Momentum + CS Correlation (SPY vs index & commodity futures)
+    fut = {"ES": R["yf:ES=F"], "RTY": R["yf:RTY=F"], "NQ": R["yf:NQ=F"], "GC": R["yf:GC=F"], "SI": R["yf:SI=F"],
+           "CL": R["yf:CL=F"]}
+    csm = cs_momentum(R["yf:SPY"], fut)
+    cpx = pd.concat([R["yf:SPY"].rename("_b")] + [v.rename(k) for k, v in fut.items()], axis=1)
+    cpx = cpx[cpx.index.dayofweek < 5].ffill(limit=3).dropna()
+    ccor = pd.DataFrame({k: cpx["_b"].rolling(20).corr(cpx[k]) for k in fut})
+    fcol = {"ES": C["blue"], "RTY": C["orange"], "NQ": C["red"], "GC": C["green"], "SI": C["purple"], "CL": C["yellow"]}
+    cs_chart = dict(type="chart", id="storm-csmom", title="CS Momentum & CS Correlation · SPY vs futures", window=365,
+                    wide=True, source="Yahoo Finance · ports of your Pine 'CS Momentum' (volatility-scaled, 20/20, EMA 2) "
+                                      "and 'CS Correlation' (price basis, 20 bars)",
+                    current=dict(name=" · ".join(f"{k} {csm[k].iloc[-1]:+.2f}" for k in fut), color=C["white"]),
+                    info="Top: SPY's volatility-scaled 20-day momentum minus each future's (positive = SPY ahead). "
+                         "Bottom: 20-day correlation of SPY's price with each future.",
+                    panes=[dict(height=200, series=[dict(type="line", name=f"SPY vs {k}", color=fcol[k],
+                                                         data=ser(csm[k], 2), zero=(k == "ES"), width=1.6) for k in fut]),
+                           dict(height=130, title="Correlation (price, 20)", series=[
+                               dict(type="line", name=f"ρ {k}", color=fcol[k], data=ser(ccor[k], 2), width=1.2)
+                               for k in fut])])
     sec = dict(id="storm", num="09", title="The Storm · UB / ES / CL",
                intro="Your own TradingView models, rebuilt on free daily futures data and refreshed with the rest "
                      "of the dashboard: the covariance regime between the Ultra bond, S&P and crude, their "
                      "vol-adjusted returns, the bond volatility ladder and bond-vs-risk momentum. Yahoo's "
                      "continuous futures roll on different dates from TradingView's UB1!/ES1!/CL1!, so values can "
                      "differ slightly around rolls.",
-               blocks=[covr, covc, covtbl, natr_c, natr_t, cso])
+               blocks=[covr, covc, covtbl, natr_c, natr_t, cso, pema_t, cs_chart])
     return sec, dict(reg=r_now, cov=float(cov.iloc[-1]), reg_txt=reg_txt[r_now], reg_col=reg_col[r_now],
                      natr=NATR_TXT[k20], natr_col=NATR_COL[k20])
+
+
+# ----------------------------------------------------------------------------
+# Ports of the user's own TradingView Pine scripts (replace the earlier home-made versions)
+# ----------------------------------------------------------------------------
+PINE_EXTRA_YF = ["AUDJPY=X", "MXNJPY=X", "CHF=X", "CAD=X", "SPY", "RSP", "ORCL", "IGV", "NQ=F", "RTY=F", "SI=F"]
+NEON = ["#00e5ff", "#ff9100", "#ff1744", "#00e676", "#d500f9", "#ffea00"]
+
+
+def stack_block(bid, title, comps, total, *, source, info, current, window=365, extra_panes=None, total_name="Actual return %"):
+    """Diverging stacked contributions + total line."""
+    panes = [dict(height=230, series=[
+        dict(type="stack", components=[dict(name=n, color=c, data=ser(s, 2)) for n, c, s in comps]),
+        dict(type="line", name=total_name, color=C["white"], data=ser(total, 2), zero=True)])]
+    return dict(type="chart", id=bid, title=title, window=window, wide=True, source=source, info=info,
+                current=current, panes=panes + (extra_panes or []))
+
+
+def pine_attr(target, factors, lookback=60, ret_len=20, n_pc=None, start=OUT_START):
+    """Storm OLS/PCA Attribution v2: betas from centred 1-bar % returns over `lookback` bars (current bar
+    included); the `ret_len`-bar return is attributed as beta_j x factor_j ret_len-bar return; residual nets it."""
+    px = pd.concat([target.rename("_t")] + [f.rename(n) for n, f in factors.items()], axis=1)
+    px = px[px.index.dayofweek < 5].ffill(limit=3).dropna()
+    names = list(factors)
+    r1 = (px.pct_change() * 100).replace([np.inf, -np.inf], np.nan)
+    rN = ((px / px.shift(ret_len) - 1) * 100).replace([np.inf, -np.inf], np.nan)
+    k = len(names)
+    M = min(n_pc or k, k)
+    contrib = pd.DataFrame(np.nan, index=px.index, columns=names)
+    r2 = pd.Series(np.nan, index=px.index)
+    first = max(lookback + ret_len + 5, int(np.searchsorted(px.index, pd.Timestamp(start))) - 5)
+    Y1, X1, XN = r1["_t"].values, r1[names].values, rN[names].values
+    pcinfo = ""
+    for i in range(first, len(px)):
+        y, X = Y1[i - lookback + 1:i + 1], X1[i - lookback + 1:i + 1]
+        if not (np.isfinite(y).all() and np.isfinite(X).all() and np.isfinite(XN[i]).all()):
+            continue
+        Xc, yc = X - X.mean(0), y - y.mean()
+        if M >= k:
+            b = np.linalg.pinv(Xc.T @ Xc) @ (Xc.T @ yc)
+        else:
+            ev, V = np.linalg.eigh(Xc.T @ Xc / (lookback - 1))
+            o = np.argsort(-np.abs(ev))[:M]
+            Z = Xc @ V[:, o]
+            pcb = (Z * yc[:, None]).sum(0) / np.maximum((Z * Z).sum(0), 1e-12)
+            b = V[:, o] @ pcb
+            if i == len(px) - 1:
+                tot = np.abs(ev).sum()
+                pcinfo = " · ".join(f"PC{m + 1} {100 * abs(ev[j]) / tot:.1f}%" for m, j in enumerate(o))
+        fit = Xc @ b
+        sst = (yc ** 2).sum()
+        r2.iloc[i] = 1 - ((yc - fit) ** 2).sum() / sst if sst > 0 else np.nan
+        contrib.iloc[i] = b * XN[i]
+        if i == len(px) - 1:
+            betas = dict(zip(names, b))
+    total = rN["_t"].where(contrib.notna().all(axis=1))
+    resid = total - contrib.sum(axis=1, min_count=1)
+    return contrib, resid, total, r2, betas, pcinfo
+
+
+def attr_section_block(bid, title, target, factors, colors, *, n_pc, src, info):
+    contrib, resid, total, r2, betas, pcinfo = pine_attr(target, factors, n_pc=n_pc)
+    last = {n: float(contrib[n].dropna().iloc[-1]) for n in factors}
+    top = max(last, key=lambda n: abs(last[n]))
+    comps = [(n, colors[j], contrib[n]) for j, n in enumerate(factors)] + [("Residual", C["gray"], resid)]
+    blk = stack_block(bid, title, comps, total,
+                      source=src + f" · 60-bar regression of 1-bar returns, 20-bar attribution, "
+                                   f"{'OLS' if n_pc >= len(factors) else f'PCA {n_pc} comps'}",
+                      info=info + (f" Latest PCA variance: {pcinfo}." if pcinfo else ""),
+                      current=dict(name=f"20d {total.dropna().iloc[-1]:+.2f}% · top {top} {last[top]:+.2f}% · "
+                                        f"residual {resid.dropna().iloc[-1]:+.2f}% · R² {r2.dropna().iloc[-1]:.2f}",
+                                   color=colors[list(factors).index(top)]),
+                      extra_panes=[dict(height=70, series=[dict(type="line", name="R² (1-bar fit)", color=C["cyan"],
+                                                                data=ser(r2, 2))])])
+    tbl = dict(type="table", id=bid + "-t", title=title.split("·")[0].strip() + " · betas & contributions",
+               head=["Factor", "β", "Contrib %"],
+               rows=[dict(name=n, color=colors[j], cells=[dict(text=f"{betas[n]:+.3f}"),
+                                                         dict(text=f"{last[n]:+.2f}",
+                                                              color=C["green"] if last[n] >= 0 else C["red"])])
+                     for j, n in enumerate(factors)] +
+                    [dict(name="Residual", cells=[dict(text="", dim=True),
+                                                  dict(text=f"{resid.dropna().iloc[-1]:+.2f}", dim=True)]),
+                     dict(name="Actual 20d", cells=[dict(text=f"R² {r2.dropna().iloc[-1]:.2f}", dim=True),
+                                                    dict(text=f"{total.dropna().iloc[-1]:+.2f}")])],
+               source="Stack + residual nets exactly to the actual return")
+    return blk, tbl
+
+
+# ---- CFR Cross-Asset COV (ES / US10Y / DXY) — same model as Storm COV, dashboard defaults
+def cfr_cov_blocks(R):
+    px = pd.concat([R["yf:ES=F"].rename("ES"), R["fred:DGS10"].rename("US10Y"), R["yf:DX-Y.NYB"].rename("DXY")], axis=1)
+    px = px[px.index.dayofweek < 5].dropna()
+    mode = {"ES": "pct", "US10Y": "bp", "DXY": "pct"}
+    chg = pd.DataFrame({k: (px[k].pct_change() * 100 if m == "pct" else px[k].diff() * 100) for k, m in mode.items()})
+    win = pd.DataFrame({k: ((px[k] / px[k].shift(20) - 1) * 100 if m == "pct" else (px[k] - px[k].shift(20)) * 100)
+                        for k, m in mode.items()})
+    vol = chg.rolling(21).std(ddof=0)
+    va = win / vol.where(vol > 0)
+    pairs = [("ES", "US10Y"), ("ES", "DXY"), ("US10Y", "DXY")]
+    rho = {p: chg[p[0]].rolling(20).corr(chg[p[1]]) for p in pairs}
+    avg = sum(r.abs() for r in rho.values()) / 3
+    a = float(avg.iloc[-1])
+    st = "STRONG" if a > 0.6 else "MODERATE" if a > 0.3 else "WEAK"
+    cols = {"ES": "#00ff9d", "US10Y": "#00b0ff", "DXY": "#ff9100"}
+    chart = dict(type="chart", id="cfr-cov", title="CFR Cross-Asset COV · ES vs US10Y vs DXY", window=365, wide=True,
+                 source="Yahoo Finance (ES=F, DX-Y.NYB) · US Treasury (10Y) · port of your Pine 'CFR Cross-Asset — "
+                        "Vol-Adjusted Returns + Covariance' · 20-obs window ÷ population σ (21) · ρ over 20 obs",
+                 current=dict(name=f"Avg |ρ| {a:.2f} {st} · VA-ret ES {va.ES.iloc[-1]:+.2f} · 10Y "
+                                   f"{va.US10Y.iloc[-1]:+.2f} · DXY {va.DXY.iloc[-1]:+.2f}", color="#ee00ff"),
+                 info="Vol-adjusted 20-day moves of the S&P future, the 10Y yield (in bp) and the dollar, each "
+                      "divided by its own daily volatility so they share one scale. Lower pane: average absolute "
+                      "20-day correlation of their daily changes — above 0.6 one macro story is moving all three, "
+                      "below 0.3 they trade on their own drivers.",
+                 panes=[dict(height=210, series=[dict(type="line", name=k, color=cols[k], data=ser(va[k], 2),
+                                                      zero=(k == "ES")) for k in mode]),
+                        dict(height=110, series=[dict(type="area", name="Avg |ρ| (COV)", color="#ee00ff",
+                                                      data=ser(avg, 3), levels=[dict(price=0.6, color=C["green"]),
+                                                                                dict(price=0.3, color=C["yellow"])])])])
+    rows = []
+    for k in mode:
+        cells = []
+        for j in mode:
+            if j == k:
+                cells.append(dict(text="—", dim=True))
+            else:
+                v = float(rho[(k, j) if (k, j) in rho else (j, k)].iloc[-1])
+                al = min(abs(v), 1)
+                cells.append(dict(text=f"{v:+.2f}", bg=(f"rgba(0,230,118,{0.1 + al * 0.55:.2f})" if v >= 0
+                                                        else f"rgba(255,23,68,{0.1 + al * 0.55:.2f})")))
+        v = float(va[k].iloc[-1])
+        cells.append(dict(text=f"{v:+.2f}", color=C["green"] if v >= 0 else C["red"]))
+        cells.append(dict(text=f"{vol[k].iloc[-1]:.2f}{'bp' if mode[k] == 'bp' else '%'}", dim=True))
+        rows.append(dict(name=k, color=cols[k], cells=cells))
+    rows.append(dict(name="AVG |ρ|", color="#ee00ff", cells=[dict(text=f"{a:.2f}", color="#ee00ff"), dict(text=st),
+                                                             dict(text=""), dict(text=""), dict(text="")]))
+    tbl = dict(type="table", id="cfr-cov-t", title="Correlation matrix · 20 days", head=["ρ 20d", "ES", "US10Y", "DXY",
+                                                                                         "VA-RET", "σ 1-bar"],
+               rows=rows, source="Inner-joined dates only (a day counts when all three printed)")
+    return [chart, tbl], a
+
+
+# ---- US Rate Decomposition (Δnom = Δreal + Δinf), default 63-bar window, + all-window readout
+def rate_decomp_blocks(df, t=10, win=63):
+    n, r = df[f"n{t}"], df[f"r{t}"]
+    dn, dr = (n - n.shift(win)) * 100, (r - r.shift(win)) * 100
+    di = dn - dr
+    sh = dr.abs() / (dr.abs() + di.abs()) * 100
+    drv = "REAL" if sh.iloc[-1] >= 50 else "INFLATION"
+    chart = dict(type="chart", id=f"ratedecomp{t}", title=f"US Rate Decomposition · {t}Y · ΔNom = ΔReal + ΔInf ({win}d)",
+                 window=730, wide=True,
+                 source=f"FRED (DGS{t}, DFII{t}) · port of your Pine 'US Rate Decomposition' · breakeven derived as "
+                        "nominal − real so the identity holds exactly",
+                 current=dict(name=f"ΔNom {dn.iloc[-1]:+.1f}bp = ΔReal {dr.iloc[-1]:+.1f} + ΔInf {di.iloc[-1]:+.1f} · "
+                                   f"driver {drv} ({max(sh.iloc[-1], 100 - sh.iloc[-1]):.0f}%)",
+                              color="#4A90D9" if drv == "REAL" else "#C77A2E"),
+                 info=f"Rolling {win}-business-day change in the {t}Y nominal yield (white) stacked into the real-yield "
+                      "contribution (blue) and the inflation-expectations contribution (copper), both in bp. Shares "
+                      "use absolute values so opposing moves still give sensible weights.",
+                 panes=[dict(height=230, series=[
+                            dict(type="stack", components=[dict(name="Real contribution", color="#4A90D9", data=ser(dr, 1)),
+                                                           dict(name="Inflation contribution", color="#C77A2E",
+                                                                data=ser(di, 1))]),
+                            dict(type="line", name="Δ nominal (bp)", color=C["white"], data=ser(dn, 1), zero=True)]),
+                        dict(height=80, series=[dict(type="line", name="Real share of move %", color="#4A90D9",
+                                                     data=ser(sh, 0), levels=[dict(price=50, color=C["gray"])])])])
+    rows = [dict(name="Level", cells=[dict(text=f"{n.iloc[-1]:.2f}%"), dict(text=f"{r.iloc[-1]:.2f}%"),
+                                      dict(text=f"{(n - r).iloc[-1]:.2f}%"), dict(text="", dim=True)])]
+    for w in [1, 5, 10, 21, 63]:
+        a, b_ = (n.iloc[-1] - n.iloc[-1 - w]) * 100, (r.iloc[-1] - r.iloc[-1 - w]) * 100
+        c_ = a - b_
+        s = abs(b_) / (abs(b_) + abs(c_)) * 100 if abs(b_) + abs(c_) > 0 else np.nan
+        rows.append(dict(name=f"Δ {w}d (bp)", cells=[dict(text=f"{a:+.1f}"), dict(text=f"{b_:+.1f}", color="#4A90D9"),
+                                                     dict(text=f"{c_:+.1f}", color="#C77A2E"),
+                                                     dict(text="—" if np.isnan(s) else ("REAL " if s >= 50 else "INF ") +
+                                                          f"{max(s, 100 - s):.0f}%")]))
+    tbl = dict(type="table", id=f"ratedecomp{t}-t", title=f"{t}Y decomposition · every window", rows=rows,
+               head=["", "Nominal", "Real", "Breakeven", "Driver"], source="FRED · latest business day")
+    return [chart, tbl]
+
+
+# ---- FX Breadth (base USD): is the dollar moving, or is everyone else?
+FX_CCYS = ["USD", "EUR", "GBP", "JPY", "AUD", "CHF", "CAD"]
+
+
+def fx_breadth_blocks(R, base="USD", horizon=21, trend_win=63):
+    usd = {"EUR": -np.log(R["yf:EURUSD=X"]), "GBP": -np.log(R["yf:GBPUSD=X"]), "AUD": -np.log(R["yf:AUDUSD=X"]),
+           "JPY": np.log(R["yf:JPY=X"]), "CHF": np.log(R["yf:CHF=X"]), "CAD": np.log(R["yf:CAD=X"])}
+    L = pd.concat(usd, axis=1)                    # log price of USD in each other currency
+    L = L[L.index.dayofweek < 5].ffill(limit=3).dropna()
+    L["USD"] = 0.0
+
+    def lp(a, b):                                  # log price of a expressed in b
+        return L[b] - L[a]
+    others = [c for c in FX_CCYS if c != base]
+    X = pd.DataFrame({o: lp(base, o) for o in others})
+    r = X - X.shift(horizon)
+    d = X.diff()
+    net = (r > 0).sum(axis=1) - (r < 0).sum(axis=1)
+    net = net.where(r.notna().all(axis=1))
+    meanR, msq = r.mean(axis=1), (r ** 2).mean(axis=1)
+    share = (meanR ** 2 / msq.where(msq > 0)) * 100
+    rms = np.sqrt(msq) * 100
+    cumad = np.sign(d).sum(axis=1).cumsum()
+    m1 = d.mean(axis=1)
+    trend = (6 * m1 ** 2).rolling(trend_win).sum() / (d ** 2).sum(axis=1).rolling(trend_win).sum() * 100
+    n_now, s_now = int(net.iloc[-1]), float(share.iloc[-1])
+    ext, half = abs(n_now) >= 5, s_now >= 50
+    verdict = "BASE-DRIVEN" if ext and half else "BASE + STRESS" if ext else "OTHERS MOVING" if not half else "QUIET / MIXED"
+    vcol = {"BASE-DRIVEN": "#00e676", "BASE + STRESS": "#ff1744", "OTHERS MOVING": "#ff9100", "QUIET / MIXED": "#b0bec5"}[verdict]
+    vcode = pd.Series(np.select([(net.abs() >= 5) & (share >= 50), net.abs() >= 5, share < 50], [0, 1, 2], 3),
+                      index=net.index).where(net.notna() & share.notna())
+    vtxt = ["BASE-DRIVEN", "BASE + STRESS", "OTHERS MOVING", "QUIET / MIXED"]
+    vcols = ["#00e676", "#ff1744", "#ff9100", "#b0bec5"]
+    chart = dict(type="chart", id="fx-breadth", title=f"FX Breadth · {base} vs the six majors", window=365, wide=True,
+                 source="Yahoo Finance (EURUSD, GBPUSD, AUDUSD, USDJPY, USDCHF, USDCAD; crosses derived) · port of "
+                        f"your Pine 'FX Breadth' · {horizon}-bar moves, {trend_win}-bar trend",
+                 current=dict(name=f"{verdict} · net {n_now:+d} of 6 · {base} share {s_now:.0f}% · size {rms.iloc[-1]:.2f}%",
+                              color=vcol),
+                 info=f"Treats {base}'s six crosses like stocks in an index. Breadth = how many of the six {base} beat "
+                      f"over {horizon} days (net −6…+6). Share = the fraction of all six moves that is {base}'s own "
+                      "common move (mean² ÷ mean square); above 50% the base is driving, below it the others are. "
+                      "Size = root-mean-square of the six moves. Verdict: |net| ≥ 5 and share ≥ 50% = base-driven.",
+                 panes=[dict(height=34, title="Verdict", series=[dict(type="band", data=cat(vcode), colors=vcols,
+                                                                      labels=vtxt)]),
+                        dict(height=120, title="Breadth (net count)", series=[
+                            dict(type="area", name="Net count", color="#40c4ff", data=ser(net, 0), zero=True,
+                                 levels=[dict(price=5, color=C["green"]), dict(price=-5, color=C["red"])])]),
+                        dict(height=120, title="Share of movement", series=[
+                            dict(type="area", name=f"{base} share %", color="#40c4ff", data=ser(share, 1),
+                                 levels=[dict(price=50, color=C["gray"])]),
+                            dict(type="line", name=f"Trend ({trend_win}d) %", color=C["white"], data=ser(trend, 1), width=1.4,
+                                 dash=True)]),
+                        dict(height=100, title="Cumulative A/D · size", series=[
+                            dict(type="line", name="Cumulative advance/decline", color=C["white"], data=ser(cumad, 0)),
+                            dict(type="line", name="Size (rms %)", color="#ffea00", data=ser(rms, 2), scale="left")])])
+    strength = {c: sum((lp(c, o) - lp(c, o).shift(horizon)) for o in FX_CCYS) / 7 for c in FX_CCYS}
+    sb = float(strength[base].iloc[-1])
+    rows = []
+    for o in others:
+        so = float(strength[o].iloc[-1])
+        mv = float(r[o].iloc[-1]) * 100
+        sh = abs(sb) / (abs(sb) + abs(so)) * 100 if abs(sb) + abs(so) > 0 else np.nan
+        rows.append(dict(name=f"{base}/{o}", cells=[
+            dict(text=f"{mv:+.2f}%", color=C["green"] if mv >= 0 else C["red"]),
+            dict(text=f"{sb * 100:+.2f}%"), dict(text=f"{-so * 100:+.2f}%"), dict(text=f"{sh:.0f}%")]))
+    tbl = dict(type="table", id="fx-breadth-t", title=f"Exact split · each {base} cross = {base} strength − other strength",
+               head=["Cross", f"Move {horizon}d", f"{base} part", "Other part", f"{base} share"], rows=rows,
+               source="Strength = a currency's mean move against all seven (self = 0)")
+    return [chart, tbl], dict(verdict=verdict, vcol=vcol, net=n_now, share=s_now)
+
+
+# ---- Multi-Factor Return Attribution (stock = market + sector + sub-sector + idiosyncratic)
+def mfra_blocks(R, stock="ORCL", sector="XLK", sub="IGV", market="SPY", N=21, roll=5):
+    px = pd.concat([R["yf:" + s].rename(k) for k, s in
+                    [("y", stock), ("m", market), ("s", sector), ("u", sub)]], axis=1)
+    px = px[px.index.dayofweek < 5].dropna()
+    r = px.pct_change().fillna(0)
+    F = pd.DataFrame({"Market": r.m, "Sector": r.s - r.m, "Sub-sector": r.u - r.s})
+    Y = r.y.values
+    Xa = np.column_stack([np.ones(len(F)), F.values])
+    B = np.full((len(F), 4), np.nan)
+    r2 = pd.Series(np.nan, index=F.index)
+    for i in range(N, len(F)):
+        Xi, yi = Xa[i - N + 1:i + 1], Y[i - N + 1:i + 1]
+        b = np.linalg.lstsq(Xi, yi, rcond=None)[0]
+        B[i] = b
+        sst = ((yi - yi.mean()) ** 2).sum()
+        r2.iloc[i] = 1 - ((yi - Xi @ b) ** 2).sum() / sst if sst > 0 else np.nan
+    contrib = pd.DataFrame(B[:, 1:] * F.values * 100, index=F.index, columns=F.columns)
+    total = r.y * 100
+    resid = total - contrib.sum(axis=1, min_count=3)
+    roll_c = contrib.rolling(roll).sum()
+    roll_r = resid.rolling(roll).sum()
+    roll_t = total.where(contrib.notna().all(axis=1)).rolling(roll).sum()
+    cols = {"Market": "#00F0FF", "Sector": "#FF9100", "Sub-sector": "#39FF14"}
+    last = {k: float(roll_c[k].iloc[-1]) for k in cols} | {"Idiosyncratic": float(roll_r.iloc[-1])}
+    top = max(last, key=lambda k: abs(last[k]))
+    chart = stack_block("mfra", f"Multi-Factor Return Attribution · {stock}",
+                        [(k, cols[k], roll_c[k]) for k in cols] + [("Idiosyncratic", "#FF00FF", roll_r)], roll_t,
+                        source=f"Yahoo Finance ({stock}, {sector}, {sub}, {market}) · port of your Pine 'Multi-Factor "
+                               f"Return Attribution' v3 · {N}-day rolling OLS, {roll}-day rolling sums",
+                        info=f"{stock}'s {roll}-day return split into broad market ({market}), sector ({sector} minus "
+                             f"market), sub-sector ({sub} minus sector) and what is left — the company-specific part. "
+                             "Factors are orthogonalised by differencing, betas from a rolling regression with an "
+                             "intercept.",
+                        current=dict(name=f"{roll}d {roll_t.iloc[-1]:+.2f}% · top {top} {last[top]:+.2f}% · R² "
+                                          f"{r2.iloc[-1]:.2f}", color=cols.get(top, "#FF00FF")),
+                        total_name=f"{stock} {roll}d return %",
+                        extra_panes=[dict(height=110, title="Rolling betas", series=[
+                            dict(type="line", name="β market", color="#00F0FF", data=ser(pd.Series(B[:, 1], F.index), 2)),
+                            dict(type="line", name="β sector", color="#FF9100", data=ser(pd.Series(B[:, 2], F.index), 2)),
+                            dict(type="line", name="β sub-sector", color="#39FF14",
+                                 data=ser(pd.Series(B[:, 3], F.index), 2))])])
+    return [chart]
+
+
+# ---- CS Momentum (vol-scaled), base vs a list — returns latest values per compare and the full frame
+def cs_momentum(base, comps, lookback=20, vol_lb=20, smooth=2):
+    df = pd.concat([base.rename("_b")] + [s.rename(k) for k, s in comps.items()], axis=1)
+    df = df[df.index.dayofweek < 5].ffill(limit=3).dropna()
+    ret = df / df.shift(lookback) - 1
+    vs = ret / ret.rolling(vol_lb).std(ddof=0).replace(0, 1e-6)
+    return pd.DataFrame({k: pine_ema((vs["_b"] - vs[k]).dropna(), smooth) for k in comps})
+
+
+def pema(close, ema_n=20, z_n=20):
+    """PEMA: z-score of (close − EMA) over z_n; flip price solves for z = 0 using the previous bar's stats."""
+    c = close.dropna()
+    e = pine_ema(c, ema_n)
+    d = c - e
+    z = (d - d.rolling(z_n).mean()) / d.rolling(z_n).std(ddof=0)
+    a = 2 / (ema_n + 1)
+    flip = d.rolling(z_n).mean() / (1 - a) + e    # close that puts tomorrow's z at 0 (thresholds 0/0)
+    return z, flip, e
 
 
 # ----------------------------------------------------------------------------
@@ -1484,7 +1875,7 @@ def summary(rates_m, curve_codes, cross, gold_m, R, eq=None, storm=None, cf=None
     if cross:
         c = int(cross["code"].dropna().iloc[-1])
         items.append(dict(label="Cross-asset", value=XREG[c], color=XCOL[c],
-                          sub=f"Linkage {cross['link'].dropna().iloc[-1]:.0f}% of variance", href="#cross"))
+                          sub=f"ES·10Y·DXY avg |ρ| {cross['cov']:.2f}", href="#cross"))
     if eq:
         items.append(dict(label="S&P regime", value=QUAD[eq["quad"]], color=QUAD_COL[eq["quad"]],
                           sub=f"ES {eq['spx'].iloc[-1]:,.0f} · 20d {eq['ret20']:+.1f}%", href="#equities"))
