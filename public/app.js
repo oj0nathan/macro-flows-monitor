@@ -137,6 +137,7 @@
         else ser = chart.addSeries(LC.LineSeries, { ...common, lineType: s.step ? 1 : 0, lineStyle: s.dash ? 2 : 0 }, pi);
         ser.setData(s.data.map(([d, v]) => ({ time: d * DAY, value: v })));
         if (s.invert) ser.priceScale().applyOptions({ invertScale: true });
+        (s.levels || []).forEach((lv) => ser.createPriceLine({ price: lv.price, color: alpha(lv.color, 0.7), lineWidth: 1, lineStyle: 2, axisLabelVisible: !MOBILE }));
         if (s.zero) ser.createPriceLine({ price: 0, color: "#5c6878", lineWidth: 1, lineStyle: 2, axisLabelVisible: false });
         const map = new Map(s.data.map(([d, v]) => [d * DAY, v]));
         if (s.data.length) lastTime = Math.max(lastTime, s.data[s.data.length - 1][0] * DAY);
@@ -440,9 +441,18 @@
   }
 
   // ---------------------------------------------------------------- page
-  const ACCENT = { "rates-regime": "#3b8cff", policy: "#ff8a1f", decomp: "#1fd1ff", curve: "#ffc93c",
+  const ACCENT = { storm: "#bf00ff", "rates-regime": "#3b8cff", policy: "#ff8a1f", decomp: "#1fd1ff", curve: "#ffc93c",
     cross: "#b07cff", gold: "#e8c547", fx: "#ff4d7a", equities: "#2ee6a6" };
-  const RENDER = { chart: chartBlock, dials: dialsBlock, fedwatch: fedwatchBlock, strip: stripBlock, xlines: xlinesBlock,
+  function tableBlock(b) {
+    const c = card(b);
+    const head = el("tr", {}, ...b.head.map((h, i) => el("th", { class: i ? "" : "lft" }, h)));
+    const rows = b.rows.map((r) => el("tr", {}, el("td", { class: "lft", style: r.color ? `color:${r.color}` : "" }, r.name),
+      ...r.cells.map((x) => el("td", { class: "gc" + (x.dim ? " dim" : ""), style: (x.bg ? `background:${x.bg};` : "") + (x.color ? `color:${x.color}` : "") }, x.text))));
+    c.append(el("div", { class: "tblwrap" }, el("table", { class: "t gt" }, el("thead", {}, head), el("tbody", {}, rows))));
+    const src = source(b); if (src) c.append(src);
+    return c;
+  }
+  const RENDER = { table: tableBlock, chart: chartBlock, dials: dialsBlock, fedwatch: fedwatchBlock, strip: stripBlock, xlines: xlinesBlock,
     decomp: decompBlock, matrix: matrixBlock, rrg: rrgBlock, ranks: ranksBlock, transitions: transitionsBlock, heatmap: heatmapBlock,
     note: (b) => el("div", { class: "note-card" }, b.text) };
 

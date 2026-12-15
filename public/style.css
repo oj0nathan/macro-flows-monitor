@@ -233,3 +233,8 @@ svg .ax { stroke: #15191f; }
   .card :has(> svg[viewBox^="0 0 640"]) { overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .card svg[viewBox^="0 0 640"] { min-width: 600px; }
 }
+
+/* generic table block (Storm matrices / ladders) */
+table.gt td.gc { text-align: center; font-variant-numeric: tabular-nums; color: #e6edf3; border-radius: 3px; }
+table.gt td.gc.dim { color: #6b7684; }
+table.gt { border-collapse: separate; border-spacing: 3px; }

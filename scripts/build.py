@@ -118,6 +118,17 @@ def yahoo(sym, rng="15y"):
     return s[~s.index.duplicated(keep="last")].rename(sym)
 
 
+def yahoo_ohlc(sym, rng="15y"):
+    r = get(f"https://query1.finance.yahoo.com/v8/finance/chart/{requests.utils.quote(sym)}",
+            params={"range": rng, "interval": "1d"})
+    res = r.json()["chart"]["result"][0]
+    off = res["meta"].get("gmtoffset", 0) or 0
+    q = res["indicators"]["quote"][0]
+    idx = pd.to_datetime(np.array(res.get("timestamp") or [], dtype="int64") + off, unit="s").normalize()
+    df = pd.DataFrame({k: q[k] for k in ("open", "high", "low", "close")}, index=idx, dtype=float).dropna()
+    return df[~df.index.duplicated(keep="last")]
+
+
 def cftc(dataset, code, cols):
     p = {
         "cftc_contract_market_code": code,
@@ -190,8 +201,9 @@ def fetch_all():
     jobs["nyfed:sofr"] = (nyfed, ("secured/sofr",))
     jobs["fred:IORB"] = (fred, ("IORB",))
     for y in ["^MOVE", "^GVZ", "^GSPC", "^VIX", "GC=F", "DX-Y.NYB", "CL=F", "HG=F",
-              "EURUSD=X", "JPY=X", "GBPUSD=X", "AUDUSD=X", "ES=F", "ZN=F"] + list(SECTORS):
+              "EURUSD=X", "JPY=X", "GBPUSD=X", "AUDUSD=X", "ES=F", "ZN=F", "UB=F"] + list(SECTORS):
         jobs["yf:" + y] = (yahoo, (y,))
+    jobs["ohlc:UB=F"] = (yahoo_ohlc, ("UB=F",))
     today = dt.date.today()
     for k in range(16):
         y, m = today.year + (today.month - 1 + k) // 12, (today.month - 1 + k) % 12 + 1
@@ -1093,7 +1105,186 @@ def sec_equities(R, curve_codes):
 
 
 
-def summary(rates_m, curve_codes, cross, gold_m, R, eq=None):
+# ----------------------------------------------------------------------------
+# 09 The Storm — ports of the user's own TradingView Pine models
+# (Storm COV Regime · Storm COV (UB/ES/CL) · Storm N-ATR Ladder · Storm CS Oscillator)
+# ----------------------------------------------------------------------------
+STORM_PURPLE, STORM_YELLOW, STORM_GRAY = "#bf00ff", "#ffff00", "#787b86"
+NATR_COL = ["#990000", "#FF6666", "#009900", "#00FF00"]  # low&contr, low&exp, high&contr, high&exp
+NATR_TXT = ["LOW & CONTRACTING", "LOW & EXPANDING", "HIGH & CONTRACTING", "HIGH & EXPANDING"]
+STORM_NAMES = ("UB", "ES", "CL")
+
+
+def pine_ema(s, n):
+    return s.ewm(span=n, adjust=False).mean()
+
+
+def pine_rma(s, n):
+    return s.ewm(alpha=1 / n, adjust=False).mean()
+
+
+def natr(df, n, smooth=5):
+    """Storm N-ATR (horizon drives both lengths): RMA true range rescaled to [-1,1] over n bars, EMA-5."""
+    pc = df.close.shift()
+    tr = pd.concat([df.high - df.low, (df.high - pc).abs(), (df.low - pc).abs()], axis=1).max(axis=1)
+    tr.iloc[0] = df.high.iloc[0] - df.low.iloc[0]
+    a = pine_rma(tr, n)
+    hi, lo = a.rolling(n).max(), a.rolling(n).min()
+    nv = (2 * (a - lo) / (hi - lo) - 1).where(hi != lo, 0.0).where(hi.notna())
+    return pine_ema(nv.dropna(), smooth).reindex(df.index)
+
+
+def natr_state(v):
+    up = v > v.shift()
+    st = pd.Series(np.select([(v > 0) & up, v > 0, (v < 0) & up, v < 0], [3, 2, 1, 0], -1), index=v.index)
+    return st.where(v.notna() & (st >= 0))
+
+
+def sec_storm(R):
+    px = pd.concat([R["yf:UB=F"].rename("UB"), R["yf:ES=F"].rename("ES"), R["yf:CL=F"].rename("CL")], axis=1)
+    px = px[px.index.dayofweek < 5].dropna()           # inner join: a date counts only if all three printed
+    chg = px.pct_change() * 100
+
+    # ---- Storm COV Regime: avg |ρ| of all pairs, ρ on 1-bar % changes over 10 obs, EMA 2, bounds 0.6/0.3
+    pairs = [("UB", "ES"), ("UB", "CL"), ("ES", "CL")]
+    rho10 = {p: chg[p[0]].rolling(10).corr(chg[p[1]]) for p in pairs}
+    cov = pine_ema((sum(r.abs() for r in rho10.values()) / 3).dropna(), 2)
+    reg = pd.Series(np.select([cov > 0.6, cov < 0.3], [2, 0], 1), index=cov.index)
+    r_now = int(reg.iloc[-1])
+    reg_txt = ["LOW COV (decoupled)", "NEUTRAL", "HIGH COV (moving together)"]
+    reg_col = [STORM_YELLOW, STORM_GRAY, STORM_PURPLE]
+    covr = dict(type="chart", id="storm-covr", title="Storm COV Regime · UB / ES / CL", window=365, wide=True,
+                source="Yahoo Finance (UB=F, ES=F, CL=F) · port of your Pine script 'Storm COV Regime' · "
+                       "ρ on 1-bar % changes, 10 obs, EMA 2",
+                current=dict(name=f"{reg_txt[r_now]} · COV {cov.iloc[-1]:.2f} ({run_length(reg)}d) · ρ UB·ES "
+                                  f"{rho10[pairs[0]].iloc[-1]:+.2f} · UB·CL {rho10[pairs[1]].iloc[-1]:+.2f} · "
+                                  f"ES·CL {rho10[pairs[2]].iloc[-1]:+.2f}", color=reg_col[r_now]),
+                info="Covariance regime filter. COV is the average absolute correlation across all three pairs "
+                     "(Ultra bond, S&P, crude) on 1-day % changes over 10 days, EMA-smoothed. Above 0.6 the three "
+                     "assets are moving together (purple — one macro factor is driving everything); below 0.3 they "
+                     "are decoupled (yellow — asset-specific stories). The ribbon replaces the purple/yellow candle "
+                     "colouring on your TradingView chart.",
+                panes=[dict(height=170, series=[
+                           dict(type="band", data=cat(reg), colors=reg_col, labels=reg_txt),
+                           dict(type="line", name="UB (Ultra bond future)", color=C["white"], data=ser(px.UB, 2))]),
+                       dict(height=150, series=[
+                           dict(type="line", name="COV (avg |ρ|)", color=STORM_PURPLE, data=ser(cov, 3),
+                                levels=[dict(price=0.6, color=STORM_PURPLE), dict(price=0.3, color=STORM_YELLOW)]),
+                           dict(type="line", name="ρ UB·ES", color=C["blue"], data=ser(rho10[pairs[0]], 2), width=1),
+                           dict(type="line", name="ρ UB·CL", color=C["orange"], data=ser(rho10[pairs[1]], 2), width=1),
+                           dict(type="line", name="ρ ES·CL", color=C["green"], data=ser(rho10[pairs[2]], 2), width=1)])])
+
+    # ---- Storm COV (UB/ES/CL): vol-adjusted returns + 20-obs correlation matrix
+    va = {k: (px[k] / px[k].shift(20) - 1) * 100 / chg[k].rolling(21).std(ddof=0) for k in STORM_NAMES}
+    rho20 = {p: chg[p[0]].rolling(20).corr(chg[p[1]]) for p in pairs}
+    avg20 = sum(r.abs() for r in rho20.values()) / 3
+    a_now = float(avg20.iloc[-1])
+    strength_ = "STRONG" if a_now > 0.6 else "MODERATE" if a_now > 0.3 else "WEAK"
+    cols = {"UB": "#00ff9d", "ES": "#00b0ff", "CL": "#ff9100"}
+    covc = dict(type="chart", id="storm-cov", title="Storm COV · vol-adjusted returns + covariance", window=365,
+                wide=True,
+                source="Yahoo Finance · port of your Pine script 'Storm COV (UB/ES/CL)' · 20-obs return ÷ "
+                       "population σ of 1-obs changes (21) · ρ over 20 obs",
+                current=dict(name=f"Avg |ρ| {a_now:.2f} {strength_} · VA-ret UB {va['UB'].iloc[-1]:+.2f} · "
+                                  f"ES {va['ES'].iloc[-1]:+.2f} · CL {va['CL'].iloc[-1]:+.2f}", color="#ee00ff"),
+                info="Each line is a 20-day return divided by that asset's own daily volatility, so bonds, stocks "
+                     "and oil sit on one scale (±2 is a big move). The lower pane is the average absolute 20-day "
+                     "correlation between them on a 0–1 axis: STRONG above 0.6, WEAK below 0.3.",
+                panes=[dict(height=200, series=[
+                           dict(type="line", name=k, color=cols[k], data=ser(va[k], 2), zero=(k == "UB"))
+                           for k in STORM_NAMES]),
+                       dict(height=110, series=[
+                           dict(type="area", name="Avg |ρ| (COV)", color="#ee00ff", data=ser(avg20, 3),
+                                levels=[dict(price=0.6, color=C["green"]), dict(price=0.3, color=C["yellow"])])])])
+
+    def rcell(v):
+        a = min(abs(v), 1)
+        col = f"rgba(0,230,118,{0.1 + a * 0.55:.2f})" if v >= 0 else f"rgba(255,23,68,{0.1 + a * 0.55:.2f})"
+        return dict(text=f"{v:+.2f}", bg=col)
+    rows = []
+    for k in STORM_NAMES:
+        cells = []
+        for j in STORM_NAMES:
+            if j == k:
+                cells.append(dict(text="—", dim=True))
+            else:
+                p = (k, j) if (k, j) in rho20 else (j, k)
+                cells.append(rcell(float(rho20[p].iloc[-1])))
+        v = float(va[k].iloc[-1])
+        cells.append(dict(text=f"{v:+.2f}", color=C["green"] if v >= 0 else C["red"]))
+        cells.append(dict(text=f"{chg[k].rolling(21).std(ddof=0).iloc[-1]:.2f}%", dim=True))
+        rows.append(dict(name=k, color=cols[k], cells=cells))
+    rows.append(dict(name="AVG |ρ|", color="#ee00ff",
+                     cells=[dict(text=f"{a_now:.2f}", color="#ee00ff"),
+                            dict(text=strength_, color=C["green"] if a_now > 0.6 else C["yellow"] if a_now > 0.3 else STORM_GRAY),
+                            dict(text=""), dict(text=""), dict(text="")]))
+    covtbl = dict(type="table", id="storm-cov-mx", title="Correlation matrix · 20 days",
+                  head=["ρ 20d", "UB", "ES", "CL", "VA-RET", "σ 1-bar"], rows=rows,
+                  source="Same model as the chart above · latest close")
+
+    # ---- Storm N-ATR Ladder on UB (horizons 5/10/20/30/40/50, pane shows horizon 20)
+    o = R["ohlc:UB=F"]
+    o = o[o.index.dayofweek < 5]
+    hz = [5, 10, 20, 30, 40, 50]
+    nv = {h: natr(o, h) for h in hz}
+    st20 = natr_state(nv[20])
+    ladder = []
+    for h in hz:
+        sv = natr_state(nv[h]).dropna()
+        k = int(sv.iloc[-1])
+        ladder.append(dict(name=str(h), cells=[dict(text=NATR_TXT[k], bg=NATR_COL[k] + "8c"),
+                                               dict(text=f"{nv[h].dropna().iloc[-1]:+.2f}")]))
+    k20 = int(st20.dropna().iloc[-1])
+    natr_c = dict(type="chart", id="storm-natr", title="Storm N-ATR · UB volatility regime", window=365, wide=True,
+                  source="Yahoo Finance (UB=F daily OHLC) · port of your Pine script 'Storm N-ATR Ladder' · "
+                         "RMA true range, horizon 20, EMA 5",
+                  current=dict(name=f"{NATR_TXT[k20]} ({run_length(st20)}d) · N-ATR {nv[20].dropna().iloc[-1]:+.2f}",
+                               color=NATR_COL[k20]),
+                  info="Average true range of the Ultra bond future, rescaled to −1…+1 within its own 20-day range "
+                       "and smoothed. Above zero = high volatility, below = low; rising = expanding, falling = "
+                       "contracting. The ribbon shows the four states in your TradingView colours.",
+                  panes=[dict(height=46, title="Vol regime (20)", series=[
+                             dict(type="band", data=cat(st20), colors=NATR_COL, labels=NATR_TXT)]),
+                         dict(height=170, series=[
+                             dict(type="line", name="N-ATR (20)", color=C["white"], data=ser(nv[20], 3), zero=True),
+                             dict(type="line", name="N-ATR (5)", color=C["gray"], data=ser(nv[5], 3), width=1)])])
+    natr_t = dict(type="table", id="storm-natr-ladder", title="N-ATR ladder · all horizons",
+                  head=["HZN", "VOL REGIME", "N-ATR"], rows=ladder, source="Horizon drives both ATR and normalisation length")
+
+    # ---- Storm CS Oscillator: UB vs ES, UB vs CL (vol-scaled 20-bar return, EMA 2)
+    r20 = px / px.shift(20) - 1
+    vs = r20 / r20.rolling(20).std(ddof=0).replace(0, 1e-6)
+    m1, m2 = pine_ema((vs.UB - vs.ES).dropna(), 2), pine_ema((vs.UB - vs.CL).dropna(), 2)
+    cs_reg = pd.Series(np.select([(m1 > 0) & (m2 > 0), (m1 < 0) & (m2 < 0)], [2, 0], 1), index=m1.index)
+    cs_txt = ["Bonds lagging both", "Mixed", "Bonds beating both"]
+    cs_col = [C["red"], STORM_GRAY, C["green"]]
+    c_now = int(cs_reg.iloc[-1])
+    cso = dict(type="chart", id="storm-cso", title="Storm CS Oscillator · UB vs ES and CL", window=365, wide=True,
+               source="Yahoo Finance · port of your Pine script 'Storm CS Oscillator' · volatility-scaled 20-bar "
+                      "momentum, σ over 20, EMA 2",
+               current=dict(name=f"{cs_txt[c_now]} · vs ES {m1.iloc[-1]:+.2f} · vs CL {m2.iloc[-1]:+.2f}",
+                            color=cs_col[c_now]),
+               info="Cross-sectional momentum of the Ultra bond against stocks and oil: each asset's 20-day return "
+                    "divided by the volatility of that return, then UB minus the other. Positive = bonds "
+                    "outperforming. The ribbon is green when bonds beat both, red when they lag both.",
+               panes=[dict(height=46, title="Regime", series=[
+                          dict(type="band", data=cat(cs_reg), colors=cs_col, labels=cs_txt)]),
+                      dict(height=180, series=[
+                          dict(type="area", name="UB vs ES", color=C["green"], data=ser(m1, 2), zero=True),
+                          dict(type="line", name="UB vs CL", color="#a3e635", data=ser(m2, 2), width=1.4)])])
+
+    sec = dict(id="storm", num="09", title="The Storm · UB / ES / CL",
+               intro="Your own TradingView models, rebuilt on free daily futures data and refreshed with the rest "
+                     "of the dashboard: the covariance regime between the Ultra bond, S&P and crude, their "
+                     "vol-adjusted returns, the bond volatility ladder and bond-vs-risk momentum. Yahoo's "
+                     "continuous futures roll on different dates from TradingView's UB1!/ES1!/CL1!, so values can "
+                     "differ slightly around rolls.",
+               blocks=[covr, covc, covtbl, natr_c, natr_t, cso])
+    return sec, dict(reg=r_now, cov=float(cov.iloc[-1]), reg_txt=reg_txt[r_now], reg_col=reg_col[r_now],
+                     natr=NATR_TXT[k20], natr_col=NATR_COL[k20])
+
+
+def summary(rates_m, curve_codes, cross, gold_m, R, eq=None, storm=None):
     items = []
 
     def st(sig, on, off, on_c, off_c):
@@ -1124,6 +1315,9 @@ def summary(rates_m, curve_codes, cross, gold_m, R, eq=None):
     if eq:
         items.append(dict(label="S&P regime", value=QUAD[eq["quad"]], color=QUAD_COL[eq["quad"]],
                           sub=f"ES {eq['spx'].iloc[-1]:,.0f} · 20d {eq['ret20']:+.1f}%", href="#equities"))
+    if storm:
+        items.append(dict(label="Storm COV", value=storm["reg_txt"].split(" (")[0], color=storm["reg_col"],
+                          sub=f"COV {storm['cov']:.2f} · UB vol {storm['natr'].lower()}", href="#storm"))
     be = R["fred:DGS10"] - R["fred:DFII10"]
     be = be.dropna()
     items.append(dict(label="10Y breakeven", value=f"{be.iloc[-1]:.2f}%",
@@ -1166,9 +1360,10 @@ def main():
     ctx["eq"] = build("equities", sec_equities, R, ctx["curve"])
     ctx["gold"] = build("gold", sec_gold, R)
     build("fx", sec_fx, R)
+    ctx["storm"] = build("storm", sec_storm, R)
 
     try:
-        tape = summary(ctx["rates"], ctx["curve"], ctx["cross"], ctx["gold"], R, ctx.get("eq"))
+        tape = summary(ctx["rates"], ctx["curve"], ctx["cross"], ctx["gold"], R, ctx.get("eq"), ctx.get("storm"))
     except Exception:  # noqa: BLE001
         traceback.print_exc()
         tape = None
@@ -1177,7 +1372,7 @@ def main():
         print("Every section failed — keeping the previous data.json", file=sys.stderr)
         sys.exit(1)
 
-    order = ["rates-regime", "policy", "decomp", "curve", "cross", "equities", "gold", "fx"]
+    order = ["rates-regime", "policy", "decomp", "curve", "cross", "equities", "gold", "fx", "storm"]
     sections.sort(key=lambda s: order.index(s["id"]))
     now = dt.datetime.now(dt.timezone.utc)
     data = dict(
