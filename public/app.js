@@ -458,8 +458,12 @@
   // dropdown: one option's blocks shown at a time, each option rendered the first time it is picked
   function switchBlock(b) {
     const wrap = el("div", { class: "card wide switch", id: b.id });
+    const groups = [...new Set(b.options.map((o) => o.group || ""))];
     const sel = el("select", { class: "switch-sel", "aria-label": b.label || "Select" },
-      ...b.options.map((o, i) => el("option", { value: String(i) }, o.label)));
+      ...groups.map((g) => {
+        const opts = b.options.map((o, i) => [o, i]).filter(([o]) => (o.group || "") === g).map(([o, i]) => el("option", { value: String(i) }, o.label));
+        return g ? el("optgroup", { label: g }, ...opts) : opts;
+      }).flat());
     const holders = b.options.map(() => el("div", { class: "grid switch-grid", hidden: "" }));
     const done = new Set();
     const show = (i) => {

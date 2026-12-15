@@ -1614,12 +1614,20 @@ def fx_breadth_blocks(R, base="USD", horizon=21, trend_win=63):
 
 
 # ---- Multi-Factor Return Attribution (stock = market + sector + sub-sector + idiosyncratic)
-FACTOR_STOCKS = [  # (ticker, name, group, sector ETF, sub-sector ETF)
+FACTOR_STOCKS = [  # (ticker, name, group, sector ETF, sub-industry ETF) — the AI trade, from spenders to suppliers
     ("MSFT", "Microsoft", "Hyperscalers", "XLK", "IGV"), ("AMZN", "Amazon", "Hyperscalers", "XLY", "FDN"),
     ("GOOGL", "Alphabet", "Hyperscalers", "XLC", "FDN"), ("META", "Meta", "Hyperscalers", "XLC", "FDN"),
-    ("ORCL", "Oracle", "Hyperscalers", "XLK", "IGV"),
-    ("ASML", "ASML", "Semi equipment (SPE)", "XLK", "SMH"), ("AMAT", "Applied Materials", "Semi equipment (SPE)", "XLK", "SMH"),
-    ("LRCX", "Lam Research", "Semi equipment (SPE)", "XLK", "SMH"), ("KLAC", "KLA", "Semi equipment (SPE)", "XLK", "SMH")]
+    ("ORCL", "Oracle", "Hyperscalers", "XLK", "IGV"), ("CRWV", "CoreWeave", "Hyperscalers", "XLK", "IGV"),
+    ("NVDA", "Nvidia", "AI chips", "XLK", "SMH"), ("AVGO", "Broadcom", "AI chips", "XLK", "SMH"),
+    ("AMD", "AMD", "AI chips", "XLK", "SMH"), ("INTC", "Intel", "AI chips", "XLK", "SMH"),
+    ("TSM", "TSMC", "AI chips", "XLK", "SMH"),
+    ("MU", "Micron", "Memory", "XLK", "SMH"), ("SKHY", "SK Hynix", "Memory", "XLK", "SMH"),
+    ("ASML", "ASML", "Chip equipment (SPE)", "XLK", "SMH"), ("AMAT", "Applied Materials", "Chip equipment (SPE)", "XLK", "SMH"),
+    ("LRCX", "Lam Research", "Chip equipment (SPE)", "XLK", "SMH"), ("KLAC", "KLA", "Chip equipment (SPE)", "XLK", "SMH"),
+    ("ANET", "Arista Networks", "Data-centre hardware", "XLK", "SMH"), ("VRT", "Vertiv", "Data-centre hardware", "XLI", "SMH"),
+    ("BE", "Bloom Energy", "Power", "XLI", "ICLN"), ("CEG", "Constellation Energy", "Power", "XLU", "URA"),
+    ("VST", "Vistra", "Power", "XLU", "URA"),
+    ("SPCX", "SpaceX", "Space", "XLI", "ITA")]
 FACTOR_EXTRA_YF = sorted({t for t, *_ in FACTOR_STOCKS} | {x for *_, s1, s2 in FACTOR_STOCKS for x in (s1, s2)} | {"SPY"})
 MFRA_COL = {"Market": "#00F0FF", "Sector": "#FF9100", "Sub-sector": "#39FF14", "Idiosyncratic": "#FF00FF"}
 
@@ -1645,7 +1653,7 @@ def mfra(R, stock, sector, sub, market="SPY", N=21):
     return contrib, total, betas, r2
 
 
-def mfra_option(R, stock, name, sector, sub, market="SPY", N=21, roll=5, start="2022-01-01"):
+def mfra_option(R, stock, name, sector, sub, market="SPY", N=21, roll=5, start="2024-01-01"):
     contrib, total, betas, r2 = mfra(R, stock, sector, sub, market, N)
     roll_c, roll_t = contrib.rolling(roll).sum(), total.rolling(roll).sum()
     last = {k: float(roll_c[k].iloc[-1]) for k in MFRA_COL}
@@ -1695,12 +1703,15 @@ def sec_factors(R):
     opts, summ = [], []
     for t, name, grp, s1, s2 in FACTOR_STOCKS:
         o, sm = mfra_option(R, t, name, s1, s2)
-        o["label"] = f"{grp} · {o['label']}"
+        o["group"] = grp
         opts.append(o)
         summ.append((grp, sm))
     sw = dict(type="switch", id="factor-switch", label="Stock", options=opts,
-              note="Hyperscalers: sub-industry = software (IGV) or internet (FDN). SPE: sub-industry = semiconductors (SMH).")
-    rows = [dict(name=f"{sm['name']} ({sm['stock']})", color="#00F0FF" if g == "Hyperscalers" else "#39FF14",
+              note="Each stock is measured against the S&P 500 (SPY), its sector ETF and a sub-industry ETF "
+                   "(software IGV, internet FDN, semiconductors SMH, clean energy ICLN, nuclear URA, aerospace ITA).")
+    gcol = {"Hyperscalers": "#00F0FF", "AI chips": "#76b900", "Memory": "#ffab40", "Chip equipment (SPE)": "#39FF14",
+            "Data-centre hardware": "#b18cff", "Power": "#ffea00", "Space": "#f472b6"}
+    rows = [dict(name=f"{sm['name']} ({sm['stock']}) · {g}", color=gcol.get(g, C["white"]),
                  cells=[dict(text=f"{sm['tot21']:+.1f}", color=C["green"] if sm["tot21"] >= 0 else C["red"]),
                         dict(text=f"{sm['idio21']:+.1f}", color=C["green"] if sm["idio21"] >= 0 else C["red"]),
                         dict(text=sm["top"], color=MFRA_COL[sm["top"]]), dict(text=f"{sm['r2']:.2f}", dim=True)])
@@ -1708,10 +1719,11 @@ def sec_factors(R):
     overview = dict(type="table", id="factor-overview", title="All names · last 21 days",
                     head=["Stock", "Return %", "Idiosyncratic %", "Biggest flow (5d)", "R²"], rows=rows, wide=True,
                     source="Idiosyncratic = what the market, sector and sub-industry do not explain")
-    sec = dict(id="factors", num="10", title="Factor flows · hyperscalers & chip equipment",
-               intro="Single-stock return attribution for the AI capex chain: the hyperscalers spending the money and "
-                     "the semiconductor production equipment (SPE) makers it flows to. Each name's moves are split into "
-                     "market, sector, sub-industry and company-specific flows. Pick a stock from the dropdown.",
+    sec = dict(id="factors", num="10", title="Factor flows · the AI trade",
+               intro="Single-stock return attribution across the AI trade — the hyperscalers spending the money, the "
+                     "chip, memory and equipment makers it flows to, the data-centre hardware and power suppliers, "
+                     "and SpaceX. Each name's moves are split into market, sector, sub-industry and company-specific "
+                     "flows. Pick a stock from the dropdown.",
                blocks=[overview, sw])
     return sec
 
