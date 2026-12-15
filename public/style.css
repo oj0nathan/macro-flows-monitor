@@ -63,6 +63,9 @@ table.t th, .tabs a, .status, .help-btn, .tr-head div, .swatches {
 .tabs a:hover { background: color-mix(in srgb, var(--c) 18%, transparent); }
 .tabs a.on { background: var(--c); color: #000; font-weight: 700; }
 .tabs a .n { opacity: 0.6; margin-right: 6px; }
+/* desktop: centred, wraps to a second row if needed · phones: one swipeable row */
+.tabs { flex-wrap: wrap; justify-content: center; }
+@media (max-width: 640px) { .tabs { flex-wrap: nowrap; justify-content: flex-start; } }
 .tape {
   max-width: 1520px; margin: 18px auto 0; padding: 0 28px;
   display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px;
@@ -253,3 +256,14 @@ table.gt { border-collapse: separate; border-spacing: 3px; }
   font-size: 13px; line-height: 1.5; color: #b8c2cc; border-radius: 0 4px 4px 0; }
 .howto b { color: var(--sec, #3b8cff); font-weight: 600; letter-spacing: .02em; }
 @media (max-width: 640px) { .howto { font-size: 12.5px; padding: 7px 9px; } }
+
+/* possible states key under regime charts */
+.states { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 16px; margin: 0 0 10px; font-size: 12px; line-height: 1.4; }
+.states .st { display: grid; grid-template-columns: 10px auto 1fr; gap: 0 7px; align-items: baseline; color: #8a94a0; }
+.states .st i { width: 9px; height: 9px; border-radius: 2px; background: var(--c); align-self: center; }
+.states .st b { color: #d8dee6; font-weight: 600; white-space: nowrap; }
+.states .st span { grid-column: 2 / -1; }
+@media (max-width: 640px) { .states { grid-template-columns: 1fr; font-size: 11.5px; } }
+/* minimal last-refresh tag in the tab bar */
+.tabs-upd { align-self: center; display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; font-size: 10.5px; letter-spacing: .08em; color: #6b7684; white-space: nowrap; }
+.tabs-upd i { width: 6px; height: 6px; border-radius: 50%; background: #2ecc71; box-shadow: 0 0 6px #2ecc71; }

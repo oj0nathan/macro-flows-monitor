@@ -41,6 +41,8 @@
       extraHead || null);
     c.append(el("div", { class: "head" }, left, btn));
     if (b.read) c.append(el("p", { class: "howto" }, el("b", {}, "How to read · "), b.read));
+    if (b.states) c.append(el("div", { class: "states" }, ...b.states.map((x) => el("div", { class: "st" },
+      el("i", { style: `--c:${x.color}` }), el("b", {}, x.label), el("span", {}, x.meaning)))));
     if (info) c.append(info);
     return c;
   }
@@ -490,7 +492,9 @@
     const upd = new Date(data.updated.replace("Z", ":00Z"));
     const status = document.getElementById("updated");
     status.innerHTML = "";
-    status.append(`Data to ${dayStr(Date.parse(data.data_to) / 1000)} · rebuilt ${upd.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" })}`);
+    const ago = (d) => { const m = Math.max(0, Math.round((Date.now() - d) / 60000)); return m < 60 ? `${m}m ago` : m < 2880 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
+    status.append(`Updated ${ago(upd)} · data to ${dayStr(Date.parse(data.data_to) / 1000)}`);
+    status.title = "Rebuilt " + upd.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" }) + " · refreshes every 3 hours";
     if (data.failed_sources && data.failed_sources.length) status.append(el("span", { class: "stale", title: data.failed_sources.join(", ") }, ` · ${data.failed_sources.length} feed(s) unavailable this run`));
 
     const tabs = document.getElementById("tabs");
@@ -499,9 +503,10 @@
     if (data.tape) data.tape.items.forEach((it) => tape.append(el("a", { class: "tcard", href: it.href, style: it.color ? `--c:${it.color}` : "" },
       el("div", { class: "l" }, it.label), el("div", { class: "v" }, it.value), el("div", { class: "s" }, it.sub))));
 
+    const updTag = el("span", { class: "tabs-upd", title: status.title }, el("i", {}), `Updated ${ago(upd)}`);
     for (const s of data.sections) {
       const acc = ACCENT[s.id] || "#3b8cff";
-      tabs.append(el("a", { href: "#" + s.id, style: `--c:${acc}` }, el("span", { class: "n" }, s.num), s.title));
+      tabs.append(el("a", { href: "#" + s.id, style: `--c:${acc}` }, el("span", { class: "n" }, s.num), s.tab || s.title));
       const sec = el("section", { class: "section", id: s.id, style: `--sec:${acc}` },
         el("div", { class: "kicker" }, `Section ${s.num}`),
         el("header", {}, el("h2", {}, el("span", { class: "n" }, s.num), s.title), s.stale ? el("span", { class: "stale-tag" }, "showing last good data — a source failed this run") : null),
@@ -515,6 +520,7 @@
       sec.append(grid);
       main.append(sec);
     }
+    tabs.append(updTag);
     // highlight current tab
     const links = [...tabs.querySelectorAll("a")];
     const obs = new IntersectionObserver((ents) => ents.forEach((e) => { if (e.isIntersecting) links.forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + e.target.id)); }), { rootMargin: "-40% 0px -55% 0px" });

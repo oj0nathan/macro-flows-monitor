@@ -2113,19 +2113,112 @@ BLOCK_TEXT = {
 }
 
 
+SECTION_TABS = {"rates-regime": "US 10Y regime", "policy": "Policy & short rates", "decomp": "Rate decomposition",
+                "curve": "Curve regimes", "cross": "Cross-asset", "equities": "Equities", "gold": "Gold", "fx": "FX",
+                "storm": "Bonds · stocks · oil", "factors": "AI trade factor flows"}
+
+
+
+XMEAN = {  # (stocks up, yields up, dollar up)
+    (0, 0, 0): "Growth scare with easing priced — defensive, but the dollar is not acting as a haven",
+    (0, 0, 1): "Classic risk-off — money runs to Treasuries and the dollar",
+    (0, 1, 0): "Stagflation-type shock — rates up, stocks down, dollar weak; hardest mix for balanced portfolios",
+    (0, 1, 1): "Tightening shock — higher yields and a stronger dollar squeeze risk assets",
+    (1, 0, 0): "Easy-money risk-on — falling yields and a weak dollar lift global assets",
+    (1, 0, 1): "Lower yields lift stocks while the dollar stays firm — US-led, disinflationary rally",
+    (1, 1, 0): "Global reflation — growth up, yields up, dollar down",
+    (1, 1, 1): "US growth boom — stocks, yields and dollar all up; watch financial conditions tighten",
+}
+CURVE_MEAN = ["Short-end yields falling faster: rate cuts being priced",
+              "Long-end yields falling faster: growth or inflation outlook fading, demand for duration",
+              "Long-end yields rising faster: term premium, inflation or supply worries",
+              "Short-end yields rising faster: rate hikes being priced",
+              "Short end down, long end up: easing, but with inflation or supply concerns",
+              "Short end up, long end down: tightening that the market expects to hurt growth"]
+
+
+def _st(labels, colors, meanings):
+    return [dict(label=l, color=c, meaning=m) for l, c, m in zip(labels, colors, meanings)]
+
+
+def block_states():
+    return {
+        "r10-chart": [
+            dict(label="Direction + vol expanding + positioning rising", color=C["yellow"],
+                 meaning="All three agree: the strongest, most persistent trends"),
+            dict(label="Direction + vol contracting", color=C["blue"],
+                 meaning="Trend without conviction: slow grind, easy to reverse"),
+            dict(label="Vol expanding, positioning falling", color=C["purple"],
+                 meaning="Shake-out: crowded trades being cut, expect sharp counter-moves"),
+            dict(label="All contracting / falling", color=C["gray"], meaning="Quiet range: no regime to lean on")],
+        "gold-chart": [
+            dict(label="Direction + vol expanding + positioning rising", color=C["yellow"],
+                 meaning="All three agree: the strongest, most persistent trends"),
+            dict(label="Direction + vol contracting", color=C["blue"],
+                 meaning="Trend without conviction: slow grind, easy to reverse"),
+            dict(label="Vol expanding, positioning falling", color=C["purple"],
+                 meaning="Shake-out: crowded longs or shorts being cut"),
+            dict(label="All contracting / falling", color=C["gray"], meaning="Quiet range: no regime to lean on")],
+        "curve-ribbons": _st(CURVE_REG, CURVE_COL, CURVE_MEAN),
+        "curve-matrix": _st(CURVE_REG, CURVE_COL, CURVE_MEAN),
+        "xasset-timeline": _st(XREG, XCOL, [XMEAN[((i >> 2) & 1, (i >> 1) & 1, i & 1)] for i in range(8)]),
+        "eq-stockbond": _st(QUAD, QUAD_COL, ["Easing helps both: liquidity-driven market",
+                                             "Growth up, rates up: risk-on",
+                                             "Flight to quality: bonds hedge stocks",
+                                             "Rates or inflation shock: bonds fail to hedge"]),
+        "cf-fed": _st(["Tight on inflation & loose on growth", "Not both"], ["#FFE81A", "#1a1f26"],
+                      ["Rare mix (1994, 2005–06, now): stress concentrates in weak balance sheets, the broad economy holds up",
+                       "Policy is either clearly tight or clearly loose against both yardsticks"]),
+        "cf-credit": _st(["Broad widening (≥ 75%)", "Mixed", "Broad tightening (≤ 25%)"], ["#FF3B4E", C["gray"], "#2BFF5E"],
+                         ["Stress spreading across ratings — contagion risk",
+                          "Some tiers wider, some tighter — stress is isolated",
+                          "Credit improving across the board — supportive for risk"]),
+        "cf-rotation": _st(["ROTATION", "RISK-OFF", "MELT-UP", "IN BETWEEN"], ["#2BFF5E", "#FF3B4E", "#3D8BFF", "#FFE81A"],
+                           ["Sectors move independently: money changes seats, index can stay calm",
+                            "Everything sells together: macro de-risking",
+                            "Everything rallies together: momentum / liquidity chase",
+                            "No clear regime"]),
+        "fx-breadth": _st(["BASE-DRIVEN", "BASE + STRESS", "OTHERS MOVING", "QUIET / MIXED"],
+                          ["#00e676", "#ff1744", "#ff9100", "#b0bec5"],
+                          ["A genuine dollar trend: it beats (or loses to) almost every currency",
+                           "Dollar move is broad, but other currencies are also swinging hard — stressed FX",
+                           "The other currencies, not the dollar, are driving moves",
+                           "Small, mixed moves: no FX theme"]),
+        "storm-covr": _st(["HIGH COV (> 0.6)", "NEUTRAL", "LOW COV (< 0.3)"], [STORM_PURPLE, STORM_GRAY, STORM_YELLOW],
+                          ["One macro factor drives bonds, stocks and oil — diversification breaks down",
+                           "Partial linkage", "Each asset trades its own story — diversification works"]),
+        "storm-natr": _st(NATR_TXT[::-1], NATR_COL[::-1],
+                          ["Volatility high and still rising: stress in progress",
+                           "Volatility high but fading: stress passing its peak",
+                           "Volatility low but turning up: early warning that calm is ending",
+                           "Volatility low and falling: calm, trends can persist"]),
+        "storm-cso": _st(["Bonds beating both", "Mixed", "Bonds lagging both"], [C["green"], STORM_GRAY, C["red"]],
+                         ["Defensive tone: bonds outperforming stocks and oil",
+                          "No clear leadership", "Risk-on or inflation tone: stocks and/or oil ahead of bonds"]),
+        "storm-pema": _st(["GREEN", "RED"], ["#00e676", "#ff1744"],
+                          ["Price stretched above its 20-day trend more than usual: uptrend in force",
+                           "Price below its trend more than usual: downtrend in force"]),
+    }
+
+
 def apply_public_text(sections):
     import re
+    states = block_states()
     pat = re.compile(r"\s*·?\s*(ports? of your Pine[^·]*|method: Capital Flows[^·]*)", re.I)
     for s in sections:
         t = SECTION_TEXT.get(s["id"])
         if t:
             s.update(t)
+        if s["id"] in SECTION_TABS:
+            s["tab"] = SECTION_TABS[s["id"]]
 
         def fix(b):
             if b.get("source"):
                 b["source"] = pat.sub("", b["source"]).strip(" ·")
             for k, v in BLOCK_TEXT.get(b.get("id"), {}).items():
                 b[k] = v
+            if b.get("id") in states:
+                b["states"] = states[b["id"]]
             if b.get("type") == "switch":
                 for o in b["options"]:
                     for x in o["blocks"]:
