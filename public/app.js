@@ -441,7 +441,7 @@
   }
 
   // ---------------------------------------------------------------- page
-  const ACCENT = { storm: "#bf00ff", "rates-regime": "#3b8cff", policy: "#ff8a1f", decomp: "#1fd1ff", curve: "#ffc93c",
+  const ACCENT = { storm: "#bf00ff", cfmodels: "#FFE81A", "rates-regime": "#3b8cff", policy: "#ff8a1f", decomp: "#1fd1ff", curve: "#ffc93c",
     cross: "#b07cff", gold: "#e8c547", fx: "#ff4d7a", equities: "#2ee6a6" };
   function tableBlock(b) {
     const c = card(b);

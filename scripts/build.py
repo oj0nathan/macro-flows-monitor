@@ -52,7 +52,7 @@ def get(url, timeout=60, tries=3, **kw):
     raise last
 
 
-def fred(sid):
+def fred(sid, start=FETCH_START):
     """FRED series. Uses the official API when FRED_API_KEY is set (works from cloud runners),
     otherwise the keyless fredgraph.csv download."""
     key = os.environ.get("FRED_API_KEY", "").strip()
@@ -60,7 +60,7 @@ def fred(sid):
         try:
             r = get("https://api.stlouisfed.org/fred/series/observations",
                     params={"series_id": sid, "api_key": key, "file_type": "json",
-                            "observation_start": FETCH_START}, timeout=30, tries=2)
+                            "observation_start": start}, timeout=30, tries=2)
             obs = r.json()["observations"]
             s = pd.Series({pd.Timestamp(o["date"]): o["value"] for o in obs})
             s = pd.to_numeric(s, errors="coerce").dropna()
@@ -68,7 +68,7 @@ def fred(sid):
         except Exception as e:  # never let the key path break the build; fall through to CSV
             print(f"  FRED API failed for {sid}: {type(e).__name__}", flush=True)
     # FRED's CSV endpoint is often slow/blocked from cloud runners: short timeout, it is only a fallback
-    r = get("https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": sid, "cosd": FETCH_START},
+    r = get("https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": sid, "cosd": start},
             timeout=25, tries=2)
     df = pd.read_csv(io.StringIO(r.text), index_col=0, parse_dates=True, na_values=".")
     return pd.to_numeric(df.iloc[:, 0], errors="coerce").dropna().rename(sid)
@@ -204,6 +204,10 @@ def fetch_all():
               "EURUSD=X", "JPY=X", "GBPUSD=X", "AUDUSD=X", "ES=F", "ZN=F", "UB=F"] + list(SECTORS):
         jobs["yf:" + y] = (yahoo, (y,))
     jobs["ohlc:UB=F"] = (yahoo_ohlc, ("UB=F",))
+    for f in CF_FRED_LONG:
+        jobs["fred:" + f] = (fred, (f, "1988-01-01"))
+    for f in CF_FRED:
+        jobs["fred:" + f] = (fred, (f,))
     today = dt.date.today()
     for k in range(16):
         y, m = today.year + (today.month - 1 + k) // 12, (today.month - 1 + k) % 12 + 1
@@ -1284,7 +1288,176 @@ def sec_storm(R):
                      natr=NATR_TXT[k20], natr_col=NATR_COL[k20])
 
 
-def summary(rates_m, curve_codes, cross, gold_m, R, eq=None, storm=None):
+# ----------------------------------------------------------------------------
+# 10 Capital Flows Substack models (post of 14 Dec 2026) — rebuilt in Python on public data
+# ----------------------------------------------------------------------------
+CREDIT_TIERS = {"AAA": "BAMLC0A1CAAA", "AA": "BAMLC0A2CAA", "A": "BAMLC0A3CA", "BBB": "BAMLC0A4CBBB",
+                "BB": "BAMLH0A1HYBB", "B": "BAMLH0A2HYB", "CCC": "BAMLH0A3HYC"}
+CF_FRED_LONG = ["DFF", "CPILFESL", "GDP"]          # need history back to 1990
+CF_FRED = list(CREDIT_TIERS.values()) + ["BAMLH0A0HYM2"]
+
+
+def yoy_by_date(s):
+    """Year-on-year % change, looking up the value one year earlier by date (robust to skipped months)."""
+    s = s.dropna()
+    base = s.reindex(s.index - pd.DateOffset(years=1), method="ffill")
+    return pd.Series((s.values / base.values - 1) * 100, index=s.index)
+
+
+def yesno(ok, txt="", yes_bg="#2BFF5E", no_bg="#FF3B4E", mid=None):
+    bg = mid if mid else (yes_bg if ok else no_bg)
+    return dict(text=(txt + "  " if txt else "") + ("YES" if ok else "NO"), bg=bg, color="#000")
+
+
+def sec_cfmodels(R):
+    blocks = []
+    # ---- Model 1: Fed restrictiveness, cyclical vs structural
+    pol = R["fred:DFF"].dropna()
+    core = yoy_by_date(R["fred:CPILFESL"])
+    gdp = yoy_by_date(R["fred:GDP"])
+    idx = pol.resample("ME").mean().index
+    polm = pol.resample("ME").mean()
+    corem = core.resample("ME").last().reindex(idx).ffill()
+    gdpm = gdp.resample("QE").last().reindex(idx, method="ffill")
+    # today's reading: latest daily policy rate against the latest prints
+    cyc_m, str_m = polm - corem, polm - gdpm
+    both = ((cyc_m >= 1.0) & (str_m <= -1.5)).astype(float).where(cyc_m.notna() & str_m.notna())
+    p_now, c_now, g_now = float(pol.iloc[-1]), float(core.iloc[-1]), float(gdp.iloc[-1])
+    cyc, stru = p_now - c_now, p_now - g_now
+    tight, loose = cyc >= 1.0, stru <= -1.5
+    q = pd.concat([cyc_m, str_m], axis=1).dropna().resample("QE").mean()
+    nq = int(((q.iloc[:, 0] >= 1.0) & (q.iloc[:, 1] <= -1.5))[q.index >= "1990-01-01"].sum())
+    start = "1990-01-01"
+    blocks.append(dict(type="chart", id="cf-fed", title="Model 1 · Fed restrictiveness: cyclical vs structural",
+                       window=365 * 12, wide=True,
+                       source="FRED (DFF, CPILFESL, GDP) · method: Capital Flows 'CFR Fed Restrictiveness' · monthly",
+                       current=dict(name=f"Cyclical {cyc:+.2f} · Structural {stru:+.2f} · "
+                                         f"{'TIGHT on inflation & LOOSE on growth' if tight and loose else 'not both'}",
+                                    color="#FFE81A" if tight and loose else C["gray"]),
+                       info="Cyclical = fed funds minus core CPI (year on year): positive means policy is tight against "
+                            "inflation. Structural = fed funds minus nominal GDP growth (year on year): negative means "
+                            "money costs less than the economy grows, i.e. loose. Yellow = both at once (cyclical ≥ +1, "
+                            f"structural ≤ −1.5). That pairing has shown up in {nq} quarters since 1990; it tends to "
+                            "concentrate credit stress in specific places rather than spread it.",
+                       panes=[dict(height=34, title="Both conditions", series=[
+                                  dict(type="band", data=cat(both, start), colors=["#1a1f26", "#FFE81A"],
+                                       labels=["Not both", "Tight on inflation & loose on growth"])]),
+                              dict(height=230, series=[
+                                  dict(type="line", name="Cyclical: policy − core CPI", color="#3D8BFF",
+                                       data=ser(cyc_m, 2, start), zero=True, levels=[dict(price=1.0, color="#3D8BFF")]),
+                                  dict(type="line", name="Structural: policy − nominal GDP", color="#FF3DCB",
+                                       data=ser(str_m, 2, start), levels=[dict(price=-1.5, color="#FF3DCB")])])]))
+    blocks.append(dict(type="table", id="cf-fed-t", title="Model 1 · readout", head=["", "Today"], rows=[
+        dict(name="Policy rate (effective fed funds)", cells=[dict(text=f"{p_now:.2f}")]),
+        dict(name="Core CPI, year on year", cells=[dict(text=f"{c_now:.2f}")]),
+        dict(name="Nominal GDP, year on year", cells=[dict(text=f"{g_now:.2f}")]),
+        dict(name="Is policy at least 1.0 above core CPI?", cells=[yesno(tight, f"{cyc:+.2f}")]),
+        dict(name="Is policy at least 1.5 below nominal GDP?", cells=[yesno(loose, f"{stru:+.2f}")]),
+        dict(name="Tight on inflation AND loose on growth?", cells=[yesno(tight and loose)])],
+        source=f"Latest prints: CPI {R['fred:CPILFESL'].index[-1]:%b %Y} · GDP {R['fred:GDP'].index[-1]:%b %Y} (quarter start)"))
+
+    # ---- Model 2: credit diffusion
+    sp = pd.concat({k: R["fred:" + v] for k, v in CREDIT_TIERS.items()}, axis=1).dropna()
+    wins = [5, 20, 60, 120]
+    k = {n: (sp > sp.shift(n)).sum(axis=1).where(sp.shift(n).notna().all(axis=1)) for n in wins}
+    davg = (sum(k.values()) / 28 * 100).dropna()
+    hy = R["fred:BAMLH0A0HYM2"].dropna() * 100
+    cccbb = (sp.CCC - sp.BB) * 100
+    dreg = pd.Series(np.select([davg >= 75, davg <= 25], [2, 0], 1), index=davg.index)
+    d_now = float(davg.iloc[-1])
+    dtxt = ["Broad tightening", "Mixed", "Broad widening"]
+    dcol = ["#2BFF5E", C["gray"], "#FF3B4E"]
+    blocks.append(dict(type="chart", id="cf-credit", title="Model 2 · credit diffusion: how far has stress spread?",
+                       window=365 * 2, wide=True,
+                       source="FRED · ICE BofA option-adjusted spreads by rating (AAA…CCC, HY index) · method: Capital "
+                              "Flows 'CFR Credit Diffusion' · windows 5/20/60/120 days",
+                       current=dict(name=f"Diffusion {d_now:.0f}% · {dtxt[int(dreg.iloc[-1])]} · HY {hy.iloc[-1]:.0f}bp · "
+                                         f"CCC−BB {cccbb.iloc[-1]:.0f}bp", color=dcol[int(dreg.iloc[-1])]),
+                       info="Level tells you where credit stress is; diffusion tells you how far it has spread. "
+                            "Diffusion = the share of the 7 rating tiers whose spread is wider than it was 5, 20, 60 "
+                            "and 120 days ago, averaged. 100 = every tier wider on every window. At or above 75 is "
+                            "broad widening (red), at or below 25 broad tightening (green). Note: FRED only "
+                            "publishes the last few years of ICE BofA history.",
+                       panes=[dict(height=34, title="Regime", series=[
+                                  dict(type="band", data=cat(dreg), colors=dcol, labels=dtxt)]),
+                              dict(height=170, series=[
+                                  dict(type="area", name="Diffusion (avg of windows, %)", color="#FF8A1F",
+                                       data=ser(davg, 1), levels=[dict(price=75, color="#FF3B4E"),
+                                                                  dict(price=25, color="#2BFF5E")])]),
+                              dict(height=150, series=[
+                                  dict(type="line", name="High yield spread (bp)", color=C["white"], data=ser(hy, 0)),
+                                  dict(type="line", name="CCC − BB (bp)", color="#FF3B4E", data=ser(cccbb, 0),
+                                       scale="left")])]))
+    rows = []
+    for n in wins:
+        kn = int(k[n].dropna().iloc[-1])
+        rows.append(dict(name=f"Are all 7 tiers wider than {n} days ago?",
+                         cells=[dict(text=f"{kn} of 7  " + ("YES" if kn == 7 else "NO"), color="#000",
+                                     bg="#FF3B4E" if kn == 7 else "#2BFF5E" if kn == 0 else "#FFE81A")]))
+    rows += [dict(name="Is the widening broad (average at or above 75)?",
+                  cells=[dict(text=f"{d_now:.0f}%  " + ("YES" if d_now >= 75 else "NO"), color="#000",
+                              bg="#FF3B4E" if d_now >= 75 else "#2BFF5E")]),
+             dict(name="High yield spread", cells=[dict(text=f"{hy.iloc[-1]:.0f} bp")]),
+             dict(name="CCC minus BB", cells=[dict(text=f"{cccbb.iloc[-1]:.0f} bp")])]
+    tiers = [dict(text=f"{t} {sp[t].iloc[-1] * 100:.0f}", dim=True) for t in CREDIT_TIERS]
+    blocks.append(dict(type="table", id="cf-credit-t", title="Model 2 · readout", head=["", "Today"], rows=rows,
+                       source=f"Spreads as of {sp.index[-1]:%d %b %Y} (bp): " +
+                              " · ".join(f"{t} {sp[t].iloc[-1] * 100:.0f}" for t in CREDIT_TIERS)))
+
+    # ---- Model 3: rotation vs risk-off (avg pairwise correlation of the 11 sector ETFs, 20 days)
+    secs = pd.concat({t: R["yf:" + t] for t in SECTORS}, axis=1)
+    secs = secs[secs.index.dayofweek < 5].dropna()
+    ret = secs.pct_change()
+    L = 20
+    names = list(SECTORS)
+    pair = [ret[a].rolling(L).corr(ret[b]) for i, a in enumerate(names) for b in names[i + 1:]]
+    avgc = (sum(pair) / len(pair)).dropna()
+    spx = R["yf:^GSPC"].reindex(avgc.index).ffill()
+    idxret = (spx / spx.shift(L) - 1) * 100
+    reg3 = pd.Series(np.select([avgc <= 0.25, (avgc >= 0.45) & (idxret < 0), avgc >= 0.45], [0, 1, 2], 3),
+                     index=avgc.index).where(idxret.notna())
+    r3txt = ["ROTATION", "RISK-OFF", "MELT-UP", "IN BETWEEN"]
+    r3col = ["#2BFF5E", "#FF3B4E", "#3D8BFF", "#FFE81A"]
+    a_now, r_now, i_now = float(avgc.iloc[-1]), int(reg3.dropna().iloc[-1]), float(idxret.dropna().iloc[-1])
+    a_prev = float(avgc.iloc[-1 - L])
+    blocks.append(dict(type="chart", id="cf-rotation", title="Model 3 · rotation vs risk-off (sector correlation)",
+                       window=365 * 2, wide=True,
+                       source="Yahoo Finance (11 SPDR sector ETFs, S&P 500) · method: Capital Flows 'CFR Rotation vs "
+                              "Risk-Off' · 20-day window, thresholds 0.25 / 0.45",
+                       current=dict(name=f"{r3txt[r_now]} ({run_length(reg3)}d) · avg ρ {a_now:.2f} (was {a_prev:.2f} "
+                                         f"20d ago) · S&P 20d {i_now:+.1f}%", color=r3col[r_now]),
+                       info="The average correlation of daily returns across all 55 pairs of the 11 S&P sectors over "
+                            "20 days. Low (≤ 0.25) = ROTATION: sectors move against each other and money changes "
+                            "seats. High (≥ 0.45) = ONE TRADE: everything moves together, and the index direction "
+                            "says which — down = RISK-OFF, up = MELT-UP.",
+                       panes=[dict(height=34, title="Regime", series=[
+                                  dict(type="band", data=cat(reg3), colors=r3col, labels=r3txt)]),
+                              dict(height=210, series=[
+                                  dict(type="line", name="Avg pairwise sector correlation", color="#FFE81A",
+                                       data=ser(avgc, 3), levels=[dict(price=0.25, color="#2BFF5E"),
+                                                                  dict(price=0.45, color="#FF3B4E")]),
+                                  dict(type="line", name="S&P 500 20d return %", color=C["gray"], data=ser(idxret, 2),
+                                       scale="left", width=1)])]))
+    blocks.append(dict(type="table", id="cf-rotation-t", title="Model 3 · readout", head=["", "Today"], rows=[
+        dict(name=f"Sector correlation, {L} days", cells=[dict(text=f"{a_now:.2f}")]),
+        dict(name="Are sectors moving against each other?", cells=[yesno(a_now <= 0.25, "", "#2BFF5E", "#FFE81A")]),
+        dict(name="Are sectors moving together?", cells=[yesno(a_now >= 0.45, "", "#FF8A1F", "#FFE81A")]),
+        dict(name=f"Is correlation higher than {L} days ago?", cells=[yesno(a_now > a_prev, f"{a_prev:.2f}", "#FF8A1F", "#2BFF5E")]),
+        dict(name=f"Is the index lower than {L} days ago?", cells=[yesno(i_now < 0, f"{i_now:+.1f}%", "#FF3B4E", "#2BFF5E")]),
+        dict(name="Regime", cells=[dict(text=r3txt[r_now], bg=r3col[r_now], color="#000")])],
+        source="Sector prices are not dividend-adjusted here, so payout days add a little noise"))
+
+    sec = dict(id="cfmodels", num="10", title="Capital Flows models",
+               intro="The three public-data models from the Capital Flows Substack post 'Is The Fed Blowing Up The "
+                     "Credit Markets?' (14 Dec 2026), rebuilt in Python from the methods described there and "
+                     "refreshed with the rest of the dashboard: where the Fed sits against inflation and growth, how "
+                     "far credit stress has spread, and whether sectors are rotating or trading as one.",
+               blocks=blocks)
+    return sec, dict(both=tight and loose, diff=d_now, dreg=dtxt[int(dreg.iloc[-1])], dcol=dcol[int(dreg.iloc[-1])],
+                     rot=r3txt[r_now], rcol=r3col[r_now], avgc=a_now)
+
+
+def summary(rates_m, curve_codes, cross, gold_m, R, eq=None, storm=None, cf=None):
     items = []
 
     def st(sig, on, off, on_c, off_c):
@@ -1318,6 +1491,9 @@ def summary(rates_m, curve_codes, cross, gold_m, R, eq=None, storm=None):
     if storm:
         items.append(dict(label="Storm COV", value=storm["reg_txt"].split(" (")[0], color=storm["reg_col"],
                           sub=f"COV {storm['cov']:.2f} · UB vol {storm['natr'].lower()}", href="#storm"))
+    if cf:
+        items.append(dict(label="Sector regime", value=cf["rot"], color=cf["rcol"],
+                          sub=f"avg ρ {cf['avgc']:.2f} · credit {cf['dreg'].lower()} {cf['diff']:.0f}%", href="#cfmodels"))
     be = R["fred:DGS10"] - R["fred:DFII10"]
     be = be.dropna()
     items.append(dict(label="10Y breakeven", value=f"{be.iloc[-1]:.2f}%",
@@ -1361,9 +1537,10 @@ def main():
     ctx["gold"] = build("gold", sec_gold, R)
     build("fx", sec_fx, R)
     ctx["storm"] = build("storm", sec_storm, R)
+    ctx["cf"] = build("cfmodels", sec_cfmodels, R)
 
     try:
-        tape = summary(ctx["rates"], ctx["curve"], ctx["cross"], ctx["gold"], R, ctx.get("eq"), ctx.get("storm"))
+        tape = summary(ctx["rates"], ctx["curve"], ctx["cross"], ctx["gold"], R, ctx.get("eq"), ctx.get("storm"), ctx.get("cf"))
     except Exception:  # noqa: BLE001
         traceback.print_exc()
         tape = None
@@ -1372,7 +1549,7 @@ def main():
         print("Every section failed — keeping the previous data.json", file=sys.stderr)
         sys.exit(1)
 
-    order = ["rates-regime", "policy", "decomp", "curve", "cross", "equities", "gold", "fx", "storm"]
+    order = ["rates-regime", "policy", "decomp", "curve", "cross", "equities", "gold", "fx", "storm", "cfmodels"]
     sections.sort(key=lambda s: order.index(s["id"]))
     now = dt.datetime.now(dt.timezone.utc)
     data = dict(
