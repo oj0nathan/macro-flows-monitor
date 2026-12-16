@@ -40,9 +40,13 @@
       b.current ? el("span", { class: "pill", style: `--c:${b.current.color}` }, b.current.name + (b.current.days != null ? ` · ${b.current.days}d` : "")) : null,
       extraHead || null);
     c.append(el("div", { class: "head" }, left, btn));
-    if (b.read) c.append(el("p", { class: "howto" }, el("b", {}, "How to read · "), b.read));
-    if (b.states) c.append(el("div", { class: "states" }, ...b.states.map((x) => el("div", { class: "st" },
-      el("i", { style: `--c:${x.color}` }), el("b", {}, x.label), el("span", {}, x.meaning)))));
+    if (b.brief || b.states) {
+      const dl = el("dl", { class: "brief" });
+      for (const [k, v] of b.brief || []) dl.append(el("dt", {}, k), el("dd", { class: k === "Now" ? "now" : "" }, v));
+      if (b.states) dl.append(el("dt", {}, "Outcomes"), el("dd", {}, el("div", { class: "states" }, ...b.states.map((x) =>
+        el("div", { class: "st" }, el("i", { style: `--c:${x.color}` }), el("b", {}, x.label), el("span", {}, x.meaning))))));
+      c.append(dl);
+    } else if (b.read) c.append(el("p", { class: "howto" }, el("b", {}, "How to read · "), b.read));
     if (info) c.append(info);
     return c;
   }
