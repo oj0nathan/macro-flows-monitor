@@ -422,14 +422,32 @@
     svg += `<line x1="${P}" x2="${W - P}" y1="${cy}" y2="${cy}" stroke="#2a313a"/><line x1="${cx}" x2="${cx}" y1="${P}" y2="${H - P}" stroke="#2a313a"/>`;
     svg += `<text x="${W - P}" y="${cy - 6}" text-anchor="end" style="font:10px var(--mono);fill:#5c6878">RS RATIO →</text>`;
     svg += `<text x="${cx + 6}" y="${P - 8}" style="font:10px var(--mono);fill:#5c6878">RS MOMENTUM ↑</text>`;
+    // label placement: push labels apart vertically so names never sit on top of each other
+    const fs = MOBILE ? 10 : 11, cw = fs * 0.62, lh = fs + 3;
+    const labs = b.trails.map((t) => {
+      const [lx, ly] = t.trail[t.trail.length - 1];
+      const x = X(lx), flip = x > W * 0.7, w = t.name.length * cw;
+      return { t, x: flip ? x - 8 - w : x + 8, w, y: Y(ly) + 4, y0: Y(ly) + 4, flip };
+    }).sort((a, b2) => a.y - b2.y);
+    for (let pass = 0; pass < 30; pass++) {
+      let moved = false;
+      for (let i = 0; i < labs.length; i++) for (let k = i + 1; k < labs.length; k++) {
+        const a = labs[i], q = labs[k];
+        const xo = a.x < q.x + q.w + 4 && q.x < a.x + a.w + 4, yo = Math.abs(a.y - q.y) < lh;
+        if (xo && yo) { const d = (lh - Math.abs(a.y - q.y)) / 2 + 0.5; if (a.y <= q.y) { a.y -= d; q.y += d; } else { a.y += d; q.y -= d; } moved = true; }
+      }
+      if (!moved) break;
+    }
+    const labelAt = new Map(labs.map((l) => [l.t, l]));
     for (const t of b.trails) {
       const pp = t.trail.map((p) => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`);
       const [lx, ly] = t.trail[t.trail.length - 1];
       svg += `<polyline points="${pp.join(" ")}" fill="none" stroke="${t.color}" stroke-width="1.3" opacity="0.35"/>`;
       t.trail.slice(0, -1).forEach((p) => { svg += `<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="1.6" fill="${t.color}" opacity="0.35"/>`; });
       svg += `<circle cx="${X(lx).toFixed(1)}" cy="${Y(ly).toFixed(1)}" r="5" fill="${t.color}"><title>${t.name}: ratio ${lx.toFixed(2)}, momentum ${ly.toFixed(2)}</title></circle>`;
-      const flip = X(lx) > W * 0.7; // keep labels near the right edge inside the plot
-      svg += `<text x="${(X(lx) + (flip ? -8 : 8)).toFixed(1)}" y="${(Y(ly) + 4).toFixed(1)}" text-anchor="${flip ? "end" : "start"}" style="font:600 ${MOBILE ? 10 : 11}px var(--mono);fill:${t.color}">${t.name}</text>`;
+      const L = labelAt.get(t);
+      if (Math.abs(L.y - L.y0) > 2) svg += `<line x1="${X(lx).toFixed(1)}" y1="${Y(ly).toFixed(1)}" x2="${(L.flip ? L.x + L.w : L.x).toFixed(1)}" y2="${(L.y - 4).toFixed(1)}" stroke="${t.color}" stroke-width="0.7" opacity="0.6"/>`;
+      svg += `<text x="${L.x.toFixed(1)}" y="${L.y.toFixed(1)}" style="font:600 ${fs}px var(--mono);fill:${t.color};paint-order:stroke;stroke:#05070a;stroke-width:3px">${t.name}</text>`;
     }
     svg += "</svg>";
     c.append(el("div", { html: svg }));
@@ -481,6 +499,7 @@
           if (!fn) continue;
           try { holders[i].append(fn(blk)); } catch (e) { console.error(blk.id, e); holders[i].append(el("div", { class: "card" }, `Could not draw ${blk.title || blk.id}.`)); }
         }
+        fillOrphans(holders[i]);
       }
     };
     sel.addEventListener("change", () => show(Number(sel.value)));
@@ -521,6 +540,7 @@
         if (!fn) continue;
         try { grid.append(fn(b)); } catch (e) { console.error(b.id, e); grid.append(el("div", { class: "card" }, `Could not draw ${b.title || b.id}.`)); }
       }
+      fillOrphans(grid);
       sec.append(grid);
       main.append(sec);
     }
@@ -530,6 +550,17 @@
     const obs = new IntersectionObserver((ents) => ents.forEach((e) => { if (e.isIntersecting) links.forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + e.target.id)); }), { rootMargin: "-40% 0px -55% 0px" });
     document.querySelectorAll(".section").forEach((s) => obs.observe(s));
     if (location.hash) { const t = document.getElementById(location.hash.slice(1)); if (t) requestAnimationFrame(() => t.scrollIntoView()); }
+  }
+
+  function fillOrphans(grid) {
+    const isFull = (c) => c.classList.contains("wide") || c.classList.contains("note-card");
+    let open = null;
+    for (const c of grid.children) {
+      if (isFull(c)) { if (open) open.classList.add("wide", "orphan"); open = null; }
+      else if (open) open = null;
+      else open = c;
+    }
+    if (open) open.classList.add("wide", "orphan");
   }
 
   const helpBtn = document.getElementById("help-btn");

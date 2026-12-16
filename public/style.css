@@ -277,3 +277,19 @@ table.gt { border-collapse: separate; border-spacing: 3px; }
 .brief dd.now { color: #f2f5f8; font-weight: 600; }
 .brief .states { margin: 0; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
 @media (max-width: 640px) { .brief { grid-template-columns: 1fr; gap: 0; } .brief dt { padding-top: 6px; } }
+
+/* outcome keys: labels wrap inside their own column, never run into the next one */
+.brief .states { grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 8px 22px; }
+.states .st { grid-template-columns: 10px minmax(0, 1fr); gap: 2px 8px; }
+.states .st i { align-self: start; margin-top: 4px; }
+.states .st b { white-space: normal; line-height: 1.35; }
+.states .st span { grid-column: 2; line-height: 1.4; }
+.brief { gap: 6px 16px; }
+.brief dd { min-width: 0; overflow-wrap: anywhere; }
+/* a lone half-width card (e.g. rotation map) centres its fixed-size content */
+.card.orphan .rrg { max-width: 760px; margin-left: auto; margin-right: auto; }
+@media (max-width: 640px) {
+  .brief { padding: 8px 10px; font-size: 12px; }
+  .brief dt { font-size: 10px; }
+  .brief .states { grid-template-columns: 1fr; gap: 7px; }
+}
