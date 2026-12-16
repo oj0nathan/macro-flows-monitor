@@ -233,8 +233,6 @@ svg .ax { stroke: #15191f; }
   #fedwatch table.t td.lft .s { display: none; }
   .tblwrap { -webkit-overflow-scrolling: touch; }
   /* bar / curve graphics keep a legible size and scroll sideways inside their card */
-  .card :has(> svg[viewBox^="0 0 640"]) { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  .card svg[viewBox^="0 0 640"] { min-width: 600px; }
 }
 
 /* generic table block (Storm matrices / ladders) */
@@ -292,4 +290,28 @@ table.gt { border-collapse: separate; border-spacing: 3px; }
   .brief { padding: 8px 10px; font-size: 12px; }
   .brief dt { font-size: 10px; }
   .brief .states { grid-template-columns: 1fr; gap: 7px; }
+}
+
+.svgfit { width: 100%; min-height: 200px; }
+/* tables that are wider than a phone: tighter cells before falling back to sideways scroll */
+@media (max-width: 640px) {
+  table.t th, table.t td, table.gt th, table.gt td { padding-left: 4px; padding-right: 4px; font-size: 11px; }
+  .tblwrap { margin: 0 -4px; }
+}
+
+.st-fold summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; color: #8a94a0; }
+.st-fold summary::-webkit-details-marker { display: none; }
+.st-fold summary i { width: 9px; height: 9px; border-radius: 2px; background: var(--c); }
+.st-fold summary span { margin-left: 6px; text-decoration: underline dotted; text-underline-offset: 3px; }
+.st-fold[open] summary { margin-bottom: 8px; }
+
+@media (max-width: 640px) {
+  /* three regime gauges side by side on phones */
+  .dials { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .dial { padding: 8px 4px; }
+  .dial .t { font-size: 8.5px; letter-spacing: .08em; }
+  .dial .st { font-size: 13px; }
+  .dial svg { max-width: 88px; margin: 0 auto; }
+  .dial .meta { font-size: 9px; }
+  table.gt td.gc { white-space: normal; }
 }

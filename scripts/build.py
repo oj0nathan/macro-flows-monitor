@@ -1330,7 +1330,7 @@ def sec_storm(R):
             dict(text=f"{zv:+.2f}"), dict(text=f"{st}d", dim=True), dict(text=f"{cv:,.{nd}f}"),
             dict(text=f"→ {'RED' if zv > 0 else 'GREEN'} @ {fv:,.{nd}f} ({(fv / cv - 1) * 100:+.2f}%)")]))
     pema_t = dict(type="table", id="storm-pema", title="PEMA board · trend state & next flip price", rows=prow,
-                  head=["Market", "State", "Z", "Run", "Last", "Next flip"],
+                  head=["Market", "State", "Z", "Run", "Last", "Next flip"], mhide=[1, 2],
                   source="Ports of your Pine 'PEMA' and 'PEMA Threshold': z-score of (close − EMA20) over 20 bars, "
                          "green above 0 / red below; flip = the close that would put the next bar's z at 0")
     # ---- CS Momentum + CS Correlation (SPY vs index & commodity futures)
@@ -1617,15 +1617,22 @@ FACTOR_STOCKS = [  # (ticker, name, group, sector ETF, sub-industry ETF) — the
     ("MSFT", "Microsoft", "Hyperscalers", "XLK", "IGV"), ("AMZN", "Amazon", "Hyperscalers", "XLY", "FDN"),
     ("GOOGL", "Alphabet", "Hyperscalers", "XLC", "FDN"), ("META", "Meta", "Hyperscalers", "XLC", "FDN"),
     ("ORCL", "Oracle", "Hyperscalers", "XLK", "IGV"), ("CRWV", "CoreWeave", "Hyperscalers", "XLK", "IGV"),
+    ("NBIS", "Nebius", "Hyperscalers", "XLK", "IGV"),
     ("NVDA", "Nvidia", "AI chips", "XLK", "SMH"), ("AVGO", "Broadcom", "AI chips", "XLK", "SMH"),
     ("AMD", "AMD", "AI chips", "XLK", "SMH"), ("INTC", "Intel", "AI chips", "XLK", "SMH"),
-    ("TSM", "TSMC", "AI chips", "XLK", "SMH"),
+    ("TSM", "TSMC", "AI chips", "XLK", "SMH"), ("MRVL", "Marvell", "AI chips", "XLK", "SMH"),
+    ("ARM", "Arm", "AI chips", "XLK", "SMH"),
     ("MU", "Micron", "Memory", "XLK", "SMH"), ("SKHY", "SK Hynix", "Memory", "XLK", "SMH"),
     ("ASML", "ASML", "Chip equipment (SPE)", "XLK", "SMH"), ("AMAT", "Applied Materials", "Chip equipment (SPE)", "XLK", "SMH"),
     ("LRCX", "Lam Research", "Chip equipment (SPE)", "XLK", "SMH"), ("KLAC", "KLA", "Chip equipment (SPE)", "XLK", "SMH"),
-    ("ANET", "Arista Networks", "Data-centre hardware", "XLK", "SMH"), ("VRT", "Vertiv", "Data-centre hardware", "XLI", "SMH"),
+    ("ANET", "Arista Networks", "Networking & optics", "XLK", "SMH"), ("CIEN", "Ciena", "Networking & optics", "XLK", "SMH"),
+    ("LITE", "Lumentum", "Networking & optics", "XLK", "SMH"), ("COHR", "Coherent", "Networking & optics", "XLK", "SMH"),
+    ("AAOI", "Applied Optoelectronics", "Networking & optics", "XLK", "SMH"),
+    ("CRDO", "Credo", "Networking & optics", "XLK", "SMH"), ("ALAB", "Astera Labs", "Networking & optics", "XLK", "SMH"),
+    ("VRT", "Vertiv", "Data-centre hardware", "XLI", "SMH"), ("SMCI", "Super Micro", "Data-centre hardware", "XLK", "SMH"),
+    ("DELL", "Dell", "Data-centre hardware", "XLK", "SMH"),
     ("BE", "Bloom Energy", "Power", "XLI", "ICLN"), ("CEG", "Constellation Energy", "Power", "XLU", "URA"),
-    ("VST", "Vistra", "Power", "XLU", "URA"),
+    ("VST", "Vistra", "Power", "XLU", "URA"), ("GEV", "GE Vernova", "Power", "XLI", "ICLN"),
     ("SPCX", "SpaceX", "Space", "XLI", "ITA")]
 FACTOR_EXTRA_YF = sorted({t for t, *_ in FACTOR_STOCKS} | {x for *_, s1, s2 in FACTOR_STOCKS for x in (s1, s2)} | {"SPY"})
 MFRA_COL = {"Market": "#00F0FF", "Sector": "#FF9100", "Sub-sector": "#39FF14", "Idiosyncratic": "#FF00FF"}
@@ -1709,18 +1716,18 @@ def sec_factors(R):
               note="Each stock is measured against the S&P 500 (SPY), its sector ETF and a sub-industry ETF "
                    "(software IGV, internet FDN, semiconductors SMH, clean energy ICLN, nuclear URA, aerospace ITA).")
     gcol = {"Hyperscalers": "#00F0FF", "AI chips": "#76b900", "Memory": "#ffab40", "Chip equipment (SPE)": "#39FF14",
-            "Data-centre hardware": "#b18cff", "Power": "#ffea00", "Space": "#f472b6"}
-    rows = [dict(name=f"{sm['name']} ({sm['stock']}) · {g}", color=gcol.get(g, C["white"]),
+            "Networking & optics": "#22d3ee", "Data-centre hardware": "#b18cff", "Power": "#ffea00", "Space": "#f472b6"}
+    rows = [dict(name=f"{sm['name']} ({sm['stock']}) · {g}", short=sm["stock"], color=gcol.get(g, C["white"]),
                  cells=[dict(text=f"{sm['tot21']:+.1f}", color=C["green"] if sm["tot21"] >= 0 else C["red"]),
                         dict(text=f"{sm['idio21']:+.1f}", color=C["green"] if sm["idio21"] >= 0 else C["red"]),
                         dict(text=sm["top"], color=MFRA_COL[sm["top"]]), dict(text=f"{sm['r2']:.2f}", dim=True)])
             for g, sm in summ]
-    overview = dict(type="table", id="factor-overview", title="All names · last 21 days",
+    overview = dict(type="table", id="factor-overview", mhide=[3], title="All names · last 21 days",
                     head=["Stock", "Return %", "Idiosyncratic %", "Biggest flow (5d)", "R²"], rows=rows, wide=True,
                     source="Idiosyncratic = what the market, sector and sub-industry do not explain")
     sec = dict(id="factors", num="10", title="Factor flows · the AI trade",
                intro="Single-stock return attribution across the AI trade — the hyperscalers spending the money, the "
-                     "chip, memory and equipment makers it flows to, the data-centre hardware and power suppliers, "
+                     "chip, memory and equipment makers it flows to, the networking, optics, server and power suppliers, "
                      "and SpaceX. Each name's moves are split into market, sector, sub-industry and company-specific "
                      "flows. Pick a stock from the dropdown.",
                blocks=[overview, sw])

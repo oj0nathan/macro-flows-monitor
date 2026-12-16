@@ -43,8 +43,16 @@
     if (b.brief || b.states) {
       const dl = el("dl", { class: "brief" });
       for (const [k, v] of b.brief || []) dl.append(el("dt", {}, k), el("dd", { class: k === "Now" ? "now" : "" }, v));
-      if (b.states) dl.append(el("dt", {}, "Outcomes"), el("dd", {}, el("div", { class: "states" }, ...b.states.map((x) =>
-        el("div", { class: "st" }, el("i", { style: `--c:${x.color}` }), el("b", {}, x.label), el("span", {}, x.meaning))))));
+      if (b.states) {
+        const grid = el("div", { class: "states" }, ...b.states.map((x) =>
+          el("div", { class: "st" }, el("i", { style: `--c:${x.color}` }), el("b", {}, x.label), el("span", {}, x.meaning))));
+        // phones: long keys fold behind a one-line summary of the colours
+        const body = MOBILE && b.states.length > 2
+          ? el("details", { class: "st-fold" }, el("summary", {}, ...b.states.map((x) => el("i", { style: `--c:${x.color}` })),
+              el("span", {}, `${b.states.length} states · tap to see what each means`)), grid)
+          : grid;
+        dl.append(el("dt", {}, "Outcomes"), el("dd", {}, body));
+      }
       c.append(dl);
     } else if (b.read) c.append(el("p", { class: "howto" }, el("b", {}, "How to read · "), b.read));
     if (info) c.append(info);
@@ -233,12 +241,15 @@
   // ---------------------------------------------------------------- fedwatch table
   function fedwatchBlock(b) {
     const c = card({ ...b, wide: true });
+    // phones: drop rate ranges that never reach 2% at any meeting
+    const buckets = MOBILE ? b.buckets.filter((k) => k.now || b.rows.some((r) => (r.dist[String(k.step)] || 0) >= 2)) : b.buckets;
     const head = el("tr", {}, el("th", { class: "lft" }, "Meeting"),
-      ...b.buckets.map((k) => el("th", { class: k.now ? "now" : "" }, k.label, k.now ? el("span", { class: "s" }, "(now)") : null)));
+      ...buckets.map((k) => el("th", { class: k.now ? "now" : "" }, k.label, k.now ? el("span", { class: "s" }, "(now)") : null)));
     const rows = b.rows.map((r) => {
       const max = Math.max(...Object.values(r.dist));
-      return el("tr", {}, el("td", { class: "lft" }, r.meeting, el("span", { class: "s" }, `${r.contract} @ ${fmtNum(r.price, 3)} · rate after ${fmtNum(r.rate_after, 3)}%`)),
-        ...b.buckets.map((k) => {
+      const mt = MOBILE ? r.meeting.replace(/, 20(\d\d)$/, " '$1") : r.meeting;
+      return el("tr", {}, el("td", { class: "lft" }, mt, el("span", { class: "s" }, `${r.contract} @ ${fmtNum(r.price, 3)} · rate after ${fmtNum(r.rate_after, 3)}%`)),
+        ...buckets.map((k) => {
           const p = r.dist[String(k.step)];
           if (p == null || p < 0.05) return el("td", { style: "color:#5c6878" }, "–");
           const a = 0.12 + 0.6 * (p / 100);
@@ -267,110 +278,146 @@
     return t;
   }
 
+  // Draw an SVG at the holder's real pixel width (no stretching), redraw when the width changes.
+  function fitDraw(holder, fn) {
+    let lastW = 0;
+    const go = (force) => {
+      const w = Math.round(holder.clientWidth);
+      if (!w || (!force && Math.abs(w - lastW) < 4)) return;
+      lastW = w; holder.innerHTML = ""; holder.append(fn(w));
+    };
+    new ResizeObserver(() => go(false)).observe(holder);
+    return () => go(true);
+  }
+  const mkSvg = (W, H) => svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, style: "display:block;max-width:100%" });
+  const CH = 6.6; // approx width of one 11px mono character
+
   // ---------------------------------------------------------------- strip (policy path bars)
   function stripBlock(b) {
     let win = b.default;
-    const holder = el("div");
-    const c = card(b, toggles(Object.keys(b.before), win, (k) => { win = k; draw(); }));
+    const holder = el("div", { class: "svgfit" });
+    const c = card(b, toggles(Object.keys(b.before), win, (k) => { win = k; redraw(); }));
     c.append(holder, source(b));
-    function draw() {
-      holder.innerHTML = "";
-      const W = 640, H = 250, L = 36, B = 40, T = 26;
+    const redraw = fitDraw(holder, (W) => {
+      const narrow = W < 520;
+      const H = narrow ? 230 : 260, L = 38, B = 34, T = 34;
       const before = b.before[win];
       const vals = [...b.now, ...before].filter((v) => v != null);
       const lo = Math.min(...vals) - 0.1, hi = Math.max(...vals) + 0.05;
       const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
-      const n = b.categories.length, bw = (W - L - 6) / n;
-      const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%" });
+      const n = b.categories.length, bw = (W - L - 4) / n;
+      const w = Math.min(bw * 0.62, 30);
+      const lab = (s) => narrow ? s.slice(0, 3) : s;                       // "Dec'26" -> "Dec" on phones
+      const step = Math.max(1, Math.ceil((lab(b.categories[0]).length * CH + 8) / bw));
+      const vstep = Math.max(1, Math.ceil((5 * CH + 6) / bw));
+      const svg = mkSvg(W, H);
       niceTicks(lo, hi, 4).forEach((t) => { svg.append(svgEl("line", { x1: L, x2: W, y1: y(t), y2: y(t), class: "ax" })); svg.append(svgEl("text", { x: L - 4, y: y(t) + 3, "text-anchor": "end" }, t.toFixed(2))); });
+      let lastYr = null;
       b.categories.forEach((cat, i) => {
-        const x = L + i * bw + bw * 0.15, w = bw * 0.7;
+        const cx = L + (i + 0.5) * bw, x = cx - w / 2;
         const p = before[i], v = b.now[i];
+        const anc = i === n - 1 && bw < 5 * CH ? "end" : "middle", tx = anc === "end" ? cx + w / 2 + 2 : cx;
         if (p != null) svg.append(svgEl("rect", { x: x - 2, y: y(p), width: w + 4, height: H - B - y(p), fill: "#4c9aff", opacity: 0.18, rx: 2 }));
         if (v != null) {
           svg.append(svgEl("rect", { x, y: y(v), width: w, height: H - B - y(v), fill: "#4c9aff", opacity: 0.85, rx: 2 }));
-          svg.append(svgEl("text", { x: x + w / 2, y: y(Math.max(v, p ?? v)) - 14, "text-anchor": "middle", style: "fill:#e6edf3;font-size:10.5px" }, v.toFixed(2)));
-          if (p != null) { const d = Math.round((v - p) * 100); svg.append(svgEl("text", { x: x + w / 2, y: y(Math.max(v, p)) - 3, "text-anchor": "middle", style: `font-size:10px;fill:${d > 0 ? "#ff5c5c" : d < 0 ? "#2ecc71" : "#8b98a8"}` }, (d > 0 ? "+" : "") + d + "bp")); }
+          if (i % vstep === 0 || i === n - 1) {
+            svg.append(svgEl("text", { x: tx, y: y(Math.max(v, p ?? v)) - 15, "text-anchor": anc, style: "fill:#e6edf3;font-size:10.5px" }, v.toFixed(2)));
+            if (p != null) { const d = Math.round((v - p) * 100); svg.append(svgEl("text", { x: tx, y: y(Math.max(v, p)) - 4, "text-anchor": anc, style: `font-size:10px;fill:${d > 0 ? "#ff5c5c" : d < 0 ? "#2ecc71" : "#8b98a8"}` }, (d > 0 ? "+" : "") + d + "bp")); }
+          }
         }
-        svg.append(svgEl("text", { x: x + w / 2, y: H - B + 14, "text-anchor": "middle" }, cat));
+        if (i % step === 0) {
+          svg.append(svgEl("text", { x: cx, y: H - B + 15, "text-anchor": "middle" }, lab(cat)));
+          const yr = cat.slice(-2);
+          if (narrow && yr !== lastYr) { svg.append(svgEl("text", { x: cx, y: H - B + 28, "text-anchor": "middle", style: "fill:#5c6878;font-size:9.5px" }, "20" + yr)); lastYr = yr; }
+        }
       });
-      holder.append(svg);
-    }
-    draw();
+      return svg;
+    });
     return c;
   }
 
   // ---------------------------------------------------------------- xlines (curve shapes)
   function xlinesBlock(b) {
     const c = card(b);
-    const W = 640, H = 270, L = 40, B = 26, T = 10, R = 10;
-    const all = b.lines.flatMap((l) => l.values);
-    const lo = Math.min(...all) - 0.2, hi = Math.max(...all) + 0.2;
-    const n = b.categories.length;
-    const x = (i) => L + (W - L - R) * (i / (n - 1));
-    const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
-    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%" });
-    niceTicks(lo, hi, 5).forEach((t) => { svg.append(svgEl("line", { x1: L, x2: W - R, y1: y(t), y2: y(t), class: "ax" })); svg.append(svgEl("text", { x: L - 5, y: y(t) + 3, "text-anchor": "end" }, t.toFixed(1))); });
-    b.categories.forEach((cat, i) => svg.append(svgEl("text", { x: x(i), y: H - 8, "text-anchor": "middle" }, cat)));
-    b.lines.forEach((l) => {
-      svg.append(svgEl("polyline", { points: l.values.map((v, i) => `${x(i)},${y(v)}`).join(" "), fill: "none", stroke: l.color, "stroke-width": l.dash ? 1.3 : 2.2, "stroke-dasharray": l.dash ? "4 4" : "", opacity: l.dash ? 0.6 : 1 }));
-      if (!l.dash) l.values.forEach((v, i) => { svg.append(svgEl("circle", { cx: x(i), cy: y(v), r: 3, fill: l.color })); svg.append(svgEl("text", { x: x(i), y: y(v) - 7, "text-anchor": "middle", style: `fill:${l.color};font-size:10px` }, v.toFixed(2))); });
-    });
+    const holder = el("div", { class: "svgfit" });
     const lg = el("div", { class: "legend" }, el("span", { class: "date" }, "as of " + b.asof),
       ...b.lines.filter((l) => !l.dash).map((l) => el("span", { class: "it" }, el("span", { class: "sw", style: `--c:${l.color}` }), l.name)),
       el("span", { class: "it" }, "dashed = 1 month ago"));
-    c.append(lg, el("div", { class: "svgwrap" }, svg), source(b));
+    c.append(lg, holder, source(b));
+    fitDraw(holder, (W) => {
+      const narrow = W < 520;
+      const H = narrow ? 250 : 280, L = 36, B = 24, T = 14, R = 14;
+      const all = b.lines.flatMap((l) => l.values);
+      const lo = Math.min(...all) - 0.2, hi = Math.max(...all) + 0.2;
+      const n = b.categories.length;
+      const x = (i) => L + (W - L - R) * (i / (n - 1));
+      const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+      const svg = mkSvg(W, H);
+      niceTicks(lo, hi, 5).forEach((t) => { svg.append(svgEl("line", { x1: L, x2: W - R, y1: y(t), y2: y(t), class: "ax" })); svg.append(svgEl("text", { x: L - 5, y: y(t) + 3, "text-anchor": "end" }, t.toFixed(1))); });
+      b.categories.forEach((cat, i) => svg.append(svgEl("text", { x: x(i), y: H - 7, "text-anchor": i === 0 ? "start" : i === n - 1 ? "end" : "middle" }, cat)));
+      b.lines.forEach((l) => {
+        svg.append(svgEl("polyline", { points: l.values.map((v, i) => `${x(i)},${y(v)}`).join(" "), fill: "none", stroke: l.color, "stroke-width": l.dash ? 1.3 : 2.2, "stroke-dasharray": l.dash ? "4 4" : "", opacity: l.dash ? 0.6 : 1 }));
+        if (!l.dash) l.values.forEach((v, i) => {
+          svg.append(svgEl("circle", { cx: x(i), cy: y(v), r: 3, fill: l.color }));
+          if (!narrow || i === 0 || i === n - 1 || i % 2 === 0) svg.append(svgEl("text", { x: x(i), y: y(v) - 7, "text-anchor": i === 0 ? "start" : i === n - 1 ? "end" : "middle", style: `fill:${l.color};font-size:10px` }, v.toFixed(2)));
+        });
+      });
+      return svg;
+    });
     return c;
   }
 
   // ---------------------------------------------------------------- decomposition bars
   function decompBlock(b) {
     let win = b.default;
-    const holder = el("div");
-    const c = card(b, toggles(Object.keys(b.windows), win, (k) => { win = k; draw(); }));
+    const holder = el("div", { class: "svgfit" });
+    const c = card(b, toggles(Object.keys(b.windows), win, (k) => { win = k; redraw(); }));
     const lg = el("div", { class: "legend" },
       el("span", { class: "it" }, el("span", { class: "sw box", style: "--c:#4c9aff" }), "Δ real"),
       el("span", { class: "it" }, el("span", { class: "sw box", style: "--c:#ff9f43" }), "Δ breakeven"),
       el("span", { class: "it" }, el("span", { class: "sw box", style: "--c:#e6edf3;border-radius:50%" }), "Δ nominal"));
     c.append(lg, holder, source(b));
-    function draw() {
-      holder.innerHTML = "";
+    const redraw = fitDraw(holder, (W) => {
       const d = b.windows[win];
-      const W = 640, H = 270, L = 40, B = 26, T = 18;
+      const H = W < 520 ? 250 : 280, L = 36, B = 24, T = 20;
       const pos = d.real.map((r, i) => Math.max(r, 0) + Math.max(d.be[i], 0));
       const neg = d.real.map((r, i) => Math.min(r, 0) + Math.min(d.be[i], 0));
       let lo = Math.min(0, ...neg, ...d.nom), hi = Math.max(0, ...pos, ...d.nom);
       const pad = (hi - lo) * 0.12 || 5; lo -= pad; hi += pad;
       const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
-      const n = b.categories.length, bw = (W - L - 10) / n;
-      const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%" });
+      const n = b.categories.length, bw = (W - L - 6) / n;
+      const w = Math.min(bw * 0.5, 34);
+      const svg = mkSvg(W, H);
       niceTicks(lo, hi, 5).forEach((t) => { svg.append(svgEl("line", { x1: L, x2: W, y1: y(t), y2: y(t), class: "ax", "stroke-width": t === 0 ? 1.5 : 1 })); svg.append(svgEl("text", { x: L - 5, y: y(t) + 3, "text-anchor": "end" }, t)); });
       b.categories.forEach((cat, i) => {
-        const x = L + i * bw + bw * 0.25, w = bw * 0.5;
+        const cx = L + (i + 0.5) * bw, x = cx - w / 2;
         let up = 0, dn = 0;
         [[d.real[i], "#4c9aff"], [d.be[i], "#ff9f43"]].forEach(([v, col]) => {
           if (v >= 0) { svg.append(svgEl("rect", { x, y: y(up + v), width: w, height: Math.max(0.5, y(up) - y(up + v)), fill: col, rx: 1.5 })); up += v; }
           else { svg.append(svgEl("rect", { x, y: y(dn), width: w, height: Math.max(0.5, y(dn + v) - y(dn)), fill: col, rx: 1.5 })); dn += v; }
         });
-        svg.append(svgEl("circle", { cx: x + w / 2, cy: y(d.nom[i]), r: 4.5, fill: "#e6edf3", stroke: "#0b0f14", "stroke-width": 1.5 }));
-        svg.append(svgEl("text", { x: x + w / 2, y: y(Math.max(up, d.nom[i])) - 8, "text-anchor": "middle", style: "fill:#e6edf3;font-size:10.5px" }, (d.nom[i] > 0 ? "+" : "") + d.nom[i]));
-        svg.append(svgEl("text", { x: x + w / 2, y: H - 8, "text-anchor": "middle" }, cat));
+        svg.append(svgEl("circle", { cx, cy: y(d.nom[i]), r: 4.5, fill: "#e6edf3", stroke: "#0b0f14", "stroke-width": 1.5 }));
+        svg.append(svgEl("text", { x: cx, y: y(Math.max(up, d.nom[i])) - 8, "text-anchor": "middle", style: "fill:#e6edf3;font-size:10.5px" }, (d.nom[i] > 0 ? "+" : "") + d.nom[i]));
+        svg.append(svgEl("text", { x: cx, y: H - 7, "text-anchor": "middle" }, cat));
       });
-      holder.append(svg);
-    }
-    draw();
+      return svg;
+    });
     return c;
   }
 
   // ---------------------------------------------------------------- matrix / transitions / heatmap
   function matrixBlock(b) {
     const c = card(b);
-    const head = el("tr", {}, el("th", { class: "lft" }, "Curve"), ...b.cols.map((k) => el("th", {}, k)));
-    const rows = b.rows.map((r) => el("tr", {}, el("td", { class: "lft" }, r.name), ...b.cols.map((k) => {
-      const x = r.cells[k];
-      if (!x) return el("td", { class: "na" }, "–");
-      return el("td", { class: "cell", style: `background:${x.color}` }, x.regime, el("span", { class: "s" }, `${sgn(x.spread, 0)}bp · ${x.days}d`));
-    })));
+    const cell = (x) => !x ? el("td", { class: "na" }, "–") :
+      el("td", { class: "cell", style: `background:${x.color}` }, x.regime, el("span", { class: "s" }, `${sgn(x.spread, 0)}bp · ${x.days}d`));
+    let head, rows;
+    if (MOBILE) { // phones: spreads down the side, the three curves across
+      head = el("tr", {}, el("th", { class: "lft" }, "Spread"), ...b.rows.map((r) => el("th", {}, r.name)));
+      rows = b.cols.map((k) => el("tr", {}, el("td", { class: "lft" }, k), ...b.rows.map((r) => cell(r.cells[k]))));
+    } else {
+      head = el("tr", {}, el("th", { class: "lft" }, "Curve"), ...b.cols.map((k) => el("th", {}, k)));
+      rows = b.rows.map((r) => el("tr", {}, el("td", { class: "lft" }, r.name), ...b.cols.map((k) => cell(r.cells[k]))));
+    }
     c.append(el("div", { class: "tblwrap" }, el("table", { class: "t mx", style: "border-collapse:separate;border-spacing:3px" }, el("thead", {}, head), el("tbody", {}, rows))));
     c.append(el("div", { class: "swatches" }, ...b.legend.map((l) => el("span", {}, el("i", { style: `--c:${l.color}` }), l.name))));
     c.append(source(b));
@@ -472,9 +519,10 @@
     cross: "#b07cff", gold: "#e8c547", fx: "#ff4d7a", equities: "#2ee6a6" };
   function tableBlock(b) {
     const c = card(b);
-    const head = el("tr", {}, ...b.head.map((h, i) => el("th", { class: i ? "" : "lft" }, h)));
-    const rows = b.rows.map((r) => el("tr", {}, el("td", { class: "lft", style: r.color ? `color:${r.color}` : "" }, r.name),
-      ...r.cells.map((x) => el("td", { class: "gc" + (x.dim ? " dim" : ""), style: (x.bg ? `background:${x.bg};` : "") + (x.color ? `color:${x.color}` : "") }, x.text))));
+    const hide = new Set(MOBILE ? b.mhide || [] : []);  // cell columns dropped on phones
+    const head = el("tr", {}, ...b.head.filter((_, i) => !hide.has(i - 1)).map((h, i) => el("th", { class: i ? "" : "lft" }, h)));
+    const rows = b.rows.map((r) => el("tr", {}, el("td", { class: "lft", style: r.color ? `color:${r.color}` : "", title: r.name }, MOBILE && r.short ? r.short : r.name),
+      ...r.cells.filter((_, i) => !hide.has(i)).map((x) => el("td", { class: "gc" + (x.dim ? " dim" : ""), style: (x.bg ? `background:${x.bg};` : "") + (x.color ? `color:${x.color}` : "") }, x.text))));
     c.append(el("div", { class: "tblwrap" }, el("table", { class: "t gt" }, el("thead", {}, head), el("tbody", {}, rows))));
     const src = source(b); if (src) c.append(src);
     return c;
