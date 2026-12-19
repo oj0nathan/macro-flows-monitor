@@ -26,6 +26,9 @@ import numpy as np
 import pandas as pd
 import requests
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import report_charts as RC  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "public" / "data.json"
 CONFIG = ROOT / "config"
@@ -224,6 +227,12 @@ def fetch_all():
     jobs["bbk:5"] = (bbk, ("R05XX",))
     jobs["bbk:10"] = (bbk, ("R10XX",))
     jobs["jgb"] = (jgb, ())
+    jobs["bbk:2"] = (bbk, ("R02XX",))
+    jobs["boc"] = (RC.boc, ())
+    for f in RC.FRED_LONG:
+        jobs["fred:" + f] = (fred, (f, "1999-01-01"))
+    for y in RC.YAHOO:
+        jobs["yf:" + y] = (yahoo, (y,))
 
     raw, errors = {}, {}
 
@@ -254,12 +263,16 @@ def fetch_all():
         e = raw.pop("nyfed:effr")
         raw["fred:EFFR"] = pd.to_numeric(e["percentRate"], errors="coerce").dropna().rename("EFFR")
         raw["fred:DFEDTARL"] = pd.to_numeric(e["targetRateFrom"], errors="coerce").dropna().rename("DFEDTARL")
-        raw["fred:DFEDTARU"] = pd.to_numeric(e["targetRateTo"], errors="coerce").dropna().rename("DFEDTARU")
+        ny_u = pd.to_numeric(e["targetRateTo"], errors="coerce").dropna().rename("DFEDTARU")
+        if "fred:DFEDTARU" in raw:   # long FRED history, topped up with the NY Fed's latest days
+            f_u = raw["fred:DFEDTARU"]
+            ny_u = pd.concat([f_u, ny_u[ny_u.index > f_u.index[-1]]])
+        raw["fred:DFEDTARU"] = ny_u
     if "nyfed:sofr" in raw:
         raw["fred:SOFR"] = pd.to_numeric(raw.pop("nyfed:sofr")["percentRate"], errors="coerce").dropna().rename("SOFR")
 
     # fall back to FRED for anything the primary sources did not deliver
-    wanted = list(TSY_NOM.values()) + list(TSY_REAL.values()) + ["EFFR", "SOFR", "DFEDTARU", "DFEDTARL"]
+    wanted = list(TSY_NOM.values()) + list(TSY_REAL.values()) + ["EFFR", "SOFR", "DFEDTARL"]
     missing = [f for f in wanted if "fred:" + f not in raw]
     if missing:
         print(f"  falling back to FRED for {missing}", file=sys.stderr)
@@ -1978,6 +1991,12 @@ SECTION_TEXT = {
                         "factor is moving all three, whether bond volatility is building, which asset has momentum, "
                         "and the trend state of the main futures. Built on free daily futures data, refreshed every few "
                         "hours."),
+    "policy": dict(intro="The priced meeting path, and the growth and inflation data that decide it: core inflation, "
+                         "nominal growth, the deficit, jobs and spending."),
+    "decomp": dict(intro="Every yield split into real and inflation legs, and the long end split into the policy path "
+                         "and term premia — which piece is driving tells you what kind of move it is."),
+    "fx": dict(intro="Which currency is driving, rate differentials split by leg, and each pair against its yield "
+                     "differentials."),
 }
 
 BLOCK_TEXT = {
@@ -2432,7 +2451,15 @@ def main():
     old = json.loads(OUT.read_text(encoding="utf-8")) if OUT.exists() else {}
     old_secs = {s["id"]: s for s in old.get("sections", [])}
     print("Fetching…")
-    R, errors = fetch_all()
+    cache = os.environ.get("MM_CACHE")          # local dev only: reuse one fetch across builds
+    if cache and Path(cache).exists():
+        import pickle
+        R, errors = pickle.loads(Path(cache).read_bytes())
+    else:
+        R, errors = fetch_all()
+        if cache:
+            import pickle
+            Path(cache).write_bytes(pickle.dumps((R, errors)))
     print(f"  fetched {len(R)} series in {time.time() - t0:.0f}s ({len(errors)} errors)")
 
     sections, stale = [], []
@@ -2471,6 +2498,16 @@ def main():
     except Exception:  # noqa: BLE001
         traceback.print_exc()
         ctx["cf"] = None
+    try:
+        extra = RC.blocks(R, sys.modules[__name__])
+        for sec_ in sections:
+            if sec_.get("stale"):
+                continue
+            bl = sec_["blocks"]
+            sec_["blocks"] = [x for x in bl if x["type"] != "note"] + extra.get(sec_["id"], []) + \
+                [x for x in bl if x["type"] == "note"]
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
     build("factors", sec_factors, R)
 
     try:

@@ -148,6 +148,15 @@
           priceLineVisible: false, priceFormat: { type: "price", precision: dec, minMove: Math.pow(10, -dec) },
           title: "" };
         let ser;
+        if (s.type === "hist") {
+          ser = chart.addSeries(LC.HistogramSeries, { priceScaleId: scale, lastValueVisible: true, priceLineVisible: false, base: 0,
+            priceFormat: { type: "price", precision: dec, minMove: Math.pow(10, -dec) } }, pi);
+          ser.setData(s.data.map(([d, v]) => ({ time: d * DAY, value: v, color: alpha(v < 0 && s.neg ? s.neg : s.color, 0.8) })));
+          const map = new Map(s.data.map(([d, v]) => [d * DAY, v]));
+          if (s.data.length) lastTime = Math.max(lastTime, s.data[s.data.length - 1][0] * DAY);
+          legendItems.push({ kind: "box", name: s.name, color: s.color, dec, lookup: (t) => map.get(t), last: s.data.length ? s.data[s.data.length - 1][1] : null });
+          return;
+        }
         if (s.type === "area") ser = chart.addSeries(LC.AreaSeries, { ...common, lineColor: s.color, topColor: alpha(s.color, 0.35), bottomColor: alpha(s.color, 0.02) }, pi);
         else ser = chart.addSeries(LC.LineSeries, { ...common, lineType: s.step ? 1 : 0, lineStyle: s.dash ? 2 : 0 }, pi);
         ser.setData(s.data.map(([d, v]) => ({ time: d * DAY, value: v })));
@@ -405,6 +414,82 @@
     return c;
   }
 
+  // ---------------------------------------------------------------- grouped bars (categories x series)
+  function barsBlock(b) {
+    const keys = b.windows ? Object.keys(b.windows) : null;
+    let win = keys ? b.default || keys[0] : null;
+    const cur = () => (keys ? { ...b, ...b.windows[win] } : b);
+    const holder = el("div", { class: "svgfit" });
+    const lg = el("div", { class: "legend" });
+    const c = card(b, keys ? toggles(keys, win, (k) => { win = k; drawLegend(); redraw(); }) : null);
+    const drawLegend = () => { lg.innerHTML = ""; cur().series.forEach((x) => lg.append(el("span", { class: "it" }, el("span", { class: "sw box", style: `--c:${x.color}` }), x.name))); };
+    drawLegend();
+    c.append(lg, holder, source(b));
+    const dec = b.decimals != null ? b.decimals : 0, unit = b.unit || "";
+    const fmt = (v) => (v > 0 && b.ymax == null ? "+" : v < 0 ? "−" : "") + fmtNum(Math.abs(v), dec);
+    const redraw = fitDraw(holder, (W) => {
+      const d = cur(), S = d.series, n = b.categories.length, k = S.length;
+      const narrow = W < 520;
+      const foot = d.foot || b.foot;
+      const fs = narrow ? 9.5 : 10.5;
+      if ((W - 46) / n < 58) return hbars(W, d, S, n, k, foot, fs);
+      const lines = b.categories.map((x) => wrapLabel(x, Math.max(6, Math.floor((W - 44) / n / (narrow ? 5.6 : 6.6)))));
+      const nl = Math.max(...lines.map((l) => l.length));
+      const L = 40, T = 22, B = 12 + nl * 12 + (foot ? 14 : 0), H = (narrow ? 230 : 270) + B;
+      const all = S.flatMap((x) => x.values).filter((v) => v != null);
+      let lo = Math.min(0, ...all), hi = b.ymax != null ? b.ymax : Math.max(0, ...all);
+      const pad = (hi - lo) * 0.14 || 1; if (lo < 0) lo -= pad; if (b.ymax == null) hi += pad;
+      const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+      const gw = (W - L - 6) / n, bw = Math.min((gw * 0.78) / k, 34);
+      const svg = mkSvg(W, H);
+      niceTicks(lo, hi, 5).forEach((t) => { svg.append(svgEl("line", { x1: L, x2: W, y1: y(t), y2: y(t), class: "ax", "stroke-width": t === 0 ? 1.5 : 1 })); svg.append(svgEl("text", { x: L - 5, y: y(t) + 3, "text-anchor": "end" }, fmtNum(Math.abs(t) < 1e-9 ? 0 : t, Math.abs(hi - lo) < 3 ? 1 : 0) + (t === 0 ? "" : unit === "%" ? "%" : ""))); });
+      b.categories.forEach((cat, i) => {
+        const gx = L + i * gw + (gw - bw * k) / 2;
+        S.forEach((x, j) => {
+          const v = x.values[i]; if (v == null) return;
+          const bx = gx + j * bw, top = y(Math.max(v, 0)), h = Math.max(0.8, Math.abs(y(v) - y(0)));
+          svg.append(svgEl("rect", { x: bx + 1, y: top, width: Math.max(1, bw - 2), height: h, fill: x.color, rx: 1.5, opacity: 0.9 }));
+          if (bw >= (narrow ? 15 : 18) || k === 1) svg.append(svgEl("text", { x: bx + bw / 2, y: v >= 0 ? y(v) - 4 : y(v) + 11, "text-anchor": "middle", style: `fill:#e6edf3;font-size:${fs}px` }, fmt(v)));
+        });
+        const cx = L + (i + 0.5) * gw;
+        lines[i].forEach((ln, li) => svg.append(svgEl("text", { x: cx, y: H - B + 14 + li * 12, "text-anchor": "middle", style: `font-size:${fs}px` }, ln)));
+        if (foot && foot[i]) svg.append(svgEl("text", { x: cx, y: H - B + 14 + nl * 12 + 2, "text-anchor": "middle", style: `font-size:${fs - 0.5}px;fill:#8b98a8` }, foot[i]));
+      });
+      return svg;
+    });
+    // narrow screens with many groups: one row per group, bars running sideways
+    function hbars(W, d, S, n, k, foot, fs) {
+      const LW = 96, R = 40, bh = 10, gap = 12;
+      const rowH = Math.max(k * bh, foot ? 26 : 14) + gap;
+      const all = S.flatMap((x) => x.values).filter((v) => v != null);
+      const lo = Math.min(0, ...all), hi = b.ymax != null ? b.ymax : Math.max(0, ...all);
+      const x = (v) => LW + (W - LW - R) * ((v - lo) / (hi - lo || 1));
+      const H = n * rowH + 6;
+      const svg = mkSvg(W, H);
+      svg.append(svgEl("line", { x1: x(0), x2: x(0), y1: 0, y2: H, class: "ax", "stroke-width": 1.5 }));
+      b.categories.forEach((cat, i) => {
+        const top = i * rowH + gap / 2;
+        svg.append(svgEl("text", { x: 0, y: top + 9, style: `font-size:${fs}px;fill:#c9d1d9` }, cat.length > 15 ? cat.slice(0, 14) + "…" : cat));
+        if (foot && foot[i]) svg.append(svgEl("text", { x: 0, y: top + 21, style: `font-size:${fs - 1}px;fill:#8b98a8` }, foot[i]));
+        S.forEach((sr, j) => {
+          const v = sr.values[i]; if (v == null) return;
+          const yy = top + j * bh, x0 = Math.min(x(0), x(v)), w = Math.max(1, Math.abs(x(v) - x(0)));
+          svg.append(svgEl("rect", { x: x0, y: yy, width: w, height: bh - 2, fill: sr.color, rx: 1.5, opacity: 0.9 }));
+          svg.append(svgEl("text", { x: v >= 0 ? x(v) + 3 : x(v) - 3, y: yy + 8, "text-anchor": v >= 0 ? "start" : "end", style: `fill:#e6edf3;font-size:${fs - 0.5}px` }, fmt(v)));
+        });
+      });
+      return svg;
+    }
+    if (b.foot_label) c.insertBefore(el("div", { class: "src", style: "margin-top:0" }, "Under each group: " + b.foot_label), c.lastChild);
+    return c;
+  }
+  function wrapLabel(s, max) {
+    const out = []; let line = "";
+    for (const w of s.split(" ")) { if ((line + " " + w).trim().length > max && line) { out.push(line); line = w; } else line = (line + " " + w).trim(); }
+    if (line) out.push(line);
+    return out;
+  }
+
   // ---------------------------------------------------------------- matrix / transitions / heatmap
   function matrixBlock(b) {
     const c = card(b);
@@ -556,7 +641,7 @@
     return wrap;
   }
   const RENDER = { table: tableBlock, switch: switchBlock, chart: chartBlock, dials: dialsBlock, fedwatch: fedwatchBlock, strip: stripBlock, xlines: xlinesBlock,
-    decomp: decompBlock, matrix: matrixBlock, rrg: rrgBlock, ranks: ranksBlock, transitions: transitionsBlock, heatmap: heatmapBlock,
+    decomp: decompBlock, bars: barsBlock, matrix: matrixBlock, rrg: rrgBlock, ranks: ranksBlock, transitions: transitionsBlock, heatmap: heatmapBlock,
     note: (b) => el("div", { class: "note-card" }, b.text) };
 
   function render(data) {
