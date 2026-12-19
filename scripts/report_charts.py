@@ -167,37 +167,6 @@ def term_premia(R, H):
                       "Blue falling → that premium unwinding (long-end rallies can last)",
                       "White never makes a lower low while orange falls → term premia capping the rally"]),
             panes=panes))
-
-    # 3. term premia by Fed phase + real policy rate
-    core = R["fred:CPILFESL"].pct_change(12) * 100
-    core_d = core.reindex(core.index.union(tgt.index)).ffill().reindex(tgt.index)
-    real = tgt - core_d
-    cats, v10, v30, foot = [], [], [], []
-    for p in phases:
-        m = (y.index > p["start"]) & (y.index <= p["end"])
-        if m.sum() < 15:
-            continue
-        cats.append(p["label"])
-        v10.append(round(float(pieces[10]["tp"][m].sum()), 0))
-        v30.append(round(float(pieces[30]["tp"][m].sum()), 0))
-        rr = real[(real.index >= p["start"]) & (real.index <= p["end"])].mean()
-        foot.append(f"real {rr:+.1f}%")
-    last = phases[-1]
-    out.append(dict(
-        type="bars", id="tp-phases", title="Term premia by Fed phase", unit="bp",
-        categories=cats, foot=foot, foot_label="Policy rate − core CPI",
-        series=[dict(name="10Y term-premia piece", color=BLUE, values=v10),
-                dict(name="30Y term-premia piece", color=PURPLE, values=v30)],
-        source="US Treasury / FRED (DGS2/10/30, DFEDTARU, CPILFESL) · phases from changes in the Fed's target",
-        info="Sum of the daily term-premia piece over each phase of Fed policy. The figure under each phase is the "
-             "average policy rate minus core CPI inflation (positive = restrictive against inflation).",
-        brief=bf("Term-premia piece of the 10Y and 30Y summed over each hiking, cutting and hold phase · "
-                 "average real policy rate per phase",
-                 f"Current phase ({last['label']}): 10Y {sgn(v10[-1])}bp · 30Y {sgn(v30[-1])}bp",
-                 "Term premia compresses while the Fed hikes and expands when it pauses or cuts into a strong "
-                 "economy, which is why long yields can rise during cuts",
-                 ["Negative bars in hikes → normal: tightening caps long-term growth and inflation",
-                  "Positive bars in pause / cuts → the long end pricing more growth and inflation later"])))
     return out, phases
 
 
@@ -230,85 +199,25 @@ def curve_extra(R, H, phases):
                   "Bear steepener → term premia / inflation risk lifting the long end"]),
         panes=panes))
 
-    # 2. this year vs 2022
-    yr = y.index[-1].year
-
-    def chg(col, a, b):
-        s = y[col]
-        s0 = s[s.index <= a]
-        s1 = s[s.index <= b]
-        return float((s1.iloc[-1] - s0.iloc[-1]) * 100) if len(s0) and len(s1) else float("nan")
-    p22 = (pd.Timestamp("2021-12-31"), pd.Timestamp("2022-12-31"))
-    pyt = (pd.Timestamp(f"{yr - 1}-12-31"), y.index[-1])
-    cats = ["2Y yield", "10Y yield", "30Y yield", "2s10s", "2s30s"]
-
-    def row(a, b):
-        v2, v10, v30 = chg("n2", a, b), chg("n10", a, b), chg("n30", a, b)
-        return [round(v2), round(v10), round(v30), round(v10 - v2), round(v30 - v2)]
-    r22, ryt = row(*p22), row(*pyt)
+    # 2. real vs breakeven part of the 5s30s curve
+    sp = {k: (y[f"{k}30"] - y[f"{k}5"]) * 100 for k in ("n", "r", "b")}
+    yc = lambda s: float(s.iloc[-1] - s[s.index <= pd.Timestamp(f"{y.index[-1].year - 1}-12-31")].iloc[-1])
     out.append(dict(
-        type="bars", id="curve-vs2022", title=f"{yr} so far vs 2022", unit="bp", categories=cats,
-        series=[dict(name="2022", color=RED, values=r22), dict(name=f"{yr} to date", color=YELLOW, values=ryt)],
-        source="US Treasury / FRED · calendar-year changes",
-        info="Calendar-year change in each yield and spread. 2022 is the reference hiking year: the 2Y rose much "
-             "more than the 10Y and the curve flattened hard.",
-        brief=bf("Calendar-year change in the 2Y, 10Y, 30Y and the 2s10s / 2s30s spreads: 2022 vs this year",
-                 f"{yr}: 2Y {sgn(ryt[0])}bp, 2s10s {sgn(ryt[3])}bp · 2022: 2Y {sgn(r22[0])}bp, 2s10s {sgn(r22[3])}bp",
-                 "Scales the current cycle against the last big hiking year",
-                 ["Same signs as 2022 → same regime (bear flattening)", "Ratio of the bars → size of this cycle vs 2022"])))
-
-    # 3. real vs breakeven part of the flattening
-    def split(a, b):
-        res = []
-        for lo, hi in ((5, 30), (10, 30)):
-            res += [round(chg(f"n{hi}", a, b) - chg(f"n{lo}", a, b)),
-                    round(chg(f"r{hi}", a, b) - chg(f"r{lo}", a, b)),
-                    round(chg(f"b{hi}", a, b) - chg(f"b{lo}", a, b))]
-        return res
-    s22, syt = split(*p22), split(*pyt)
-    cats = ["5s30s 2022", f"5s30s {yr}", "10s30s 2022", f"10s30s {yr}"]
-    vals = [s22[0:3], syt[0:3], s22[3:6], syt[3:6]]
-    out.append(dict(
-        type="bars", id="curve-realbe", title="Is the curve move real rates or inflation?", unit="bp", categories=cats,
-        series=[dict(name="Nominal curve", color=WHITE, values=[v[0] for v in vals]),
-                dict(name="Real-yield curve", color=BLUE, values=[v[1] for v in vals]),
-                dict(name="Breakeven curve", color=ORANGE, values=[v[2] for v in vals])],
-        source="US Treasury / FRED (DGS, DFII) · breakeven = nominal − TIPS real",
-        info="Change in each curve over the calendar year, split into the real-yield curve and the breakeven "
-             "(inflation) curve; the two add up to the nominal. TIPS start at 5 years, so 2s10s cannot be split "
-             "with free data; 5s30s and 10s30s are used instead.",
-        brief=bf("Calendar-year change in the 5s30s and 10s30s curves, split into real-yield and breakeven curves",
-                 f"{yr} 5s30s {sgn(syt[0])}bp = real {sgn(syt[1])} + breakeven {sgn(syt[2])}",
+        type="chart", id="curve-realbe", title="Is the curve move real rates or inflation? · 5s30s split",
+        window=1460, wide=True, source="US Treasury / FRED (DGS, DFII) · breakeven = nominal − TIPS real",
+        info="The 5s30s curve split into the real-yield curve (TIPS) and the breakeven (inflation) curve; the two add "
+             "up to the nominal. TIPS start at 5 years, so 2s10s cannot be split with free data.",
+        brief=bf("5s30s nominal curve, split into the real-yield curve and the breakeven curve",
+                 f"5s30s {sp['n'].iloc[-1]:.0f}bp = real {sp['r'].iloc[-1]:.0f} + breakeven {sp['b'].iloc[-1]:.0f} · "
+                 f"this year {sgn(yc(sp['n']))} = real {sgn(yc(sp['r']))} + breakeven {sgn(yc(sp['b']))}",
                  "A real-rate flattening is a Fed tightening into growth; a breakeven flattening is the market "
                  "pricing inflation lower further out",
-                 ["Blue drives the bar → real-rate (policy / growth) move",
-                  "Orange drives the bar → inflation-expectations move"])))
-
-    # 4. yields by Fed phase (last six phases)
-    recent = [p for p in phases if (y.index > p["start"]).any()][-6:]
-    cats, v2, v10, v30, foot = [], [], [], [], []
-    for p in recent:
-        a = y[y.index <= p["start"]]
-        b = y[y.index <= p["end"]]
-        if not len(a):
-            continue
-        cats.append(p["label"])
-        v2.append(round(float((b.n2.iloc[-1] - a.n2.iloc[-1]) * 100)))
-        v10.append(round(float((b.n10.iloc[-1] - a.n10.iloc[-1]) * 100)))
-        v30.append(round(float((b.n30.iloc[-1] - a.n30.iloc[-1]) * 100)))
-        foot.append(f"2s30s {sgn(v30[-1] - v2[-1])}")
-    out.append(dict(
-        type="bars", id="curve-phases", title="What each Fed phase did to the curve", unit="bp", categories=cats,
-        foot=foot, foot_label="Change in 2s30s",
-        series=[dict(name="2Y", color=ORANGE, values=v2), dict(name="10Y", color=WHITE, values=v10),
-                dict(name="30Y", color=PURPLE, values=v30)],
-        source="US Treasury / FRED · phases from changes in the Fed's target",
-        info="Change in the 2Y, 10Y and 30Y over each of the last six phases of Fed policy.",
-        brief=bf("2Y, 10Y and 30Y change over each recent hiking, cutting and hold phase",
-                 f"{cats[-1]}: 2Y {sgn(v2[-1])}, 10Y {sgn(v10[-1])}, 30Y {sgn(v30[-1])}bp",
-                 "The record of what the long end did the last time the Fed paused and cut",
-                 ["Long end up while the Fed cuts → term premia expanding: long-end rallies do not last",
-                  "Long end down with the 2Y → a normal easing cycle"])))
+                 ["Blue moving with white → real-rate (policy / growth) move",
+                  "Orange moving with white → inflation-expectations move"]),
+        panes=[dict(height=240, series=[
+            dict(type="line", name="5s30s nominal (bp)", color=WHITE, data=H.ser(sp["n"], 1, "2018-01-01"), zero=True),
+            dict(type="line", name="Real-yield curve", color=BLUE, data=H.ser(sp["r"], 1, "2018-01-01")),
+            dict(type="line", name="Breakeven curve", color=ORANGE, data=H.ser(sp["b"], 1, "2018-01-01"))])]))
     return out
 
 
@@ -472,51 +381,7 @@ def fx_extra(R, H):
     N = 63
     avg = {a: np.mean([mv(a, b, N) for b in ccys if b != a]) for a in ccys}
     order = sorted(ccys, key=lambda a: -avg[a])
-
-    def bg(v):
-        a = min(abs(v) / 6, 1) * 0.75
-        return f"rgba(46,204,113,{a:.2f})" if v >= 0 else f"rgba(255,92,92,{a:.2f})"
-    rows = []
-    for a in order:
-        cells, up = [], 0
-        for b in order:
-            if a == b:
-                cells.append(dict(text="—", dim=True))
-                continue
-            v = mv(a, b, N)
-            up += v > 0
-            cells.append(dict(text=f"{v:+.1f}", bg=bg(v)))
-        cells.append(dict(text=f"{avg[a]:+.1f}", color=GREEN if avg[a] >= 0 else RED))
-        cells.append(dict(text=f"{up} of 6", color=GREEN if up == 6 else RED if up == 0 else None))
-        rows.append(dict(name=CCY_NAME[a], short=a, cells=cells))
     top, bot = order[0], order[-1]
-    out.append(dict(
-        type="table", id="fx-matrix", title="Every currency against every other · last 3 months",
-        head=["vs →"] + order + ["Avg", "Up vs"], rows=rows, mhide=[7, 8],
-        source="Yahoo Finance (majors; crosses derived) · % change over 63 trading days",
-        info="Each row is a currency, each column what it is measured against; the number is the % move over the "
-             "last three months (63 trading days). A row that is all green is a currency rising against everything.",
-        brief=bf("% move of each major currency against each of the other six over 3 months",
-                 f"Strongest {CCY_NAME[top]} (avg {avg[top]:+.1f}%), weakest {CCY_NAME[bot]} (avg {avg[bot]:+.1f}%)",
-                 "A move that shows up across a whole row is that currency's own story; mixed rows are cross noise",
-                 ["Row all green → that currency is the driver (look at its rates and flows first)",
-                  "Row all red → that currency is the weak link", "Mixed rows → no single-currency story"])))
-
-    wins = {"20 days": 20, "3 months": 63, "6 months": 126}
-    breadth = {k: [sum(mv(a, b, n) > 0 for b in ccys if b != a) for a in order] for k, n in wins.items()}
-    out.append(dict(
-        type="bars", id="fx-nof6", title="Breadth · how many of the other six each currency beat", unit="",
-        categories=[CCY_NAME[a] for a in order], ymax=6, decimals=0,
-        series=[dict(name=k, color=c, values=breadth[k]) for k, c in zip(wins, (CYAN, PURPLE, GRAY))],
-        source="Yahoo Finance · count of the six crosses each currency rose against",
-        info="For each currency, how many of the other six it has risen against over 20 days, 3 months and "
-             "6 months. 6 of 6 or 0 of 6 on every window marks a clean, broad move.",
-        brief=bf("Number of the six other majors each currency is up against, over 20d / 3m / 6m",
-                 f"{CCY_NAME[top]} {breadth['3 months'][0]} of 6 · {CCY_NAME[bot]} {breadth['3 months'][-1]} of 6 "
-                 "(3 months)",
-                 "Breadth separates a currency-driven move from a few pairs moving",
-                 ["6 of 6 on all windows → broad, persistent strength", "0 of 6 → broad weakness",
-                  "2–4 → mixed, no clear story"])))
 
     cols = {"USD": GREEN, "EUR": BLUE, "GBP": PINK, "JPY": YELLOW, "AUD": RED, "CHF": PURPLE, "CAD": ORANGE}
     series = []
@@ -536,64 +401,12 @@ def fx_extra(R, H):
                  ["One line far from zero → that currency is the story", "All bunched near zero → no dominant theme"]),
         panes=[dict(height=260, series=series)]))
 
-    # rate differentials split by leg (2Y), and 2s5s durability
+    # weighted 2Y rate gap (Germany, Japan, Canada) vs the dollar index
     us2, us5 = R["fred:DGS2"], R["fred:DGS5"]
     legs = {"EUR": (R["bbk:2"], R["bbk:5"], "Germany"), "JPY": (R["jgb"]["2Y"], R["jgb"]["5Y"], "Japan"),
             "CAD": (R["boc"]["2Y"], R["boc"]["5Y"], "Canada")}
     df = H.bday_align(us2.rename("us2"), us5.rename("us5"),
                       *[x[0].rename(f"{k}2") for k, x in legs.items()], *[x[1].rename(f"{k}5") for k, x in legs.items()]).dropna()
-
-    def dd(col, n):
-        return float((df[col].iloc[-1] - df[col].iloc[-1 - n]) * 100)
-    lw = {"3 months": 63, "1 year": 252}
-    windows = {}
-    for k, n in lw.items():
-        windows[k] = dict(series=[
-            dict(name="US 2Y move", color=YELLOW, values=[round(dd("us2", n)) for _ in legs]),
-            dict(name="Foreign 2Y move (sign flipped)", color=BLUE, values=[round(-dd(f"{c}2", n)) for c in legs]),
-            dict(name="Net change in US − foreign", color=WHITE, values=[round(dd("us2", n) - dd(f"{c}2", n)) for c in legs])])
-    w3 = windows["3 months"]["series"]
-    out.append(dict(
-        type="bars", id="fx-legs", title="2-year rate differentials · which leg moved", unit="bp",
-        categories=[f"vs {legs[c][2]}" for c in legs], windows=windows, default="3 months",
-        source="FRED (DGS2) · Bundesbank (Bund 2Y) · Japan MoF (JGB 2Y) · Bank of Canada (2Y benchmark)",
-        info="Change in the US 2-year minus foreign 2-year gap, split into the US leg (yellow) and the foreign leg "
-             "(blue, sign flipped so that a foreign fall shows as positive for the dollar). Free daily 2-year "
-             "yields exist for Germany, Japan and Canada; the UK, Australia and Switzerland do not publish them "
-             "daily for free.",
-        brief=bf("US 2Y minus foreign 2Y change, split into US leg and foreign leg · 3 months / 1 year",
-                 "3 months: " + " · ".join(f"{legs[c][2]} {sgn(w3[2]['values'][i])}bp (US {sgn(w3[0]['values'][i])}, "
-                                           f"foreign {sgn(w3[1]['values'][i])})" for i, c in enumerate(legs)),
-                 "A differential widening because the US is repricing up is durable dollar support; widening "
-                 "because others are falling depends on them",
-                 ["Yellow drives the white bar → US leg driving the dollar",
-                  "Blue drives it → foreign central banks driving: watch them",
-                  "White negative → differential moving against the dollar"])))
-
-    windows = {}
-    for k, n in lw.items():
-        c2 = [dd("us2", n)] + [dd(f"{c}2", n) for c in legs]
-        sl = [dd("us5", n) - dd("us2", n)] + [dd(f"{c}5", n) - dd(f"{c}2", n) for c in legs]
-        windows[k] = dict(series=[dict(name="2Y change", color=YELLOW, values=[round(v) for v in c2]),
-                                  dict(name="2s5s slope change", color=PURPLE, values=[round(v) for v in sl])],
-                          foot=[f"{(s / c * 100):+.0f} per 100" if abs(c) >= 10 else "–" for c, s in zip(c2, sl)])
-    w = windows["1 year"]
-    out.append(dict(
-        type="bars", id="fx-durable", title="Is the repricing durable? 2Y change vs the 2s5s slope", unit="bp",
-        categories=["US", "Germany", "Japan", "Canada"], windows=windows, default="1 year",
-        foot_label="Slope change per 100bp of 2Y",
-        source="FRED · Bundesbank · Japan MoF · Bank of Canada",
-        info="How much each country's 2-year yield moved, and what happened to the gap between its 5-year and "
-             "2-year. If the 2Y rises and the slope holds, the market expects the higher rates to last; if the "
-             "slope collapses, it expects the hikes to be taken back later.",
-        brief=bf("Change in each country's 2Y yield and in its 5Y − 2Y slope · 3 months / 1 year",
-                 "1 year: " + " · ".join(f"{n} 2Y {sgn(w['series'][0]['values'][i])}, slope "
-                                         f"{sgn(w['series'][1]['values'][i])}" for i, n in
-                                         enumerate(["US", "Germany", "Japan", "Canada"])),
-                 "Currencies respond more to rate rises the market expects to last",
-                 ["2Y up, slope flat → durable repricing: supports the currency",
-                  "2Y up, slope falling hard → hikes expected to reverse"])))
-
     wts = {"EUR": 57.6, "JPY": 13.6, "CAD": 9.1}
     tot = sum(wts.values())
     wd = sum(wts[c] / tot * (df["us2"] - df[f"{c}2"]) for c in wts) * 100
@@ -666,56 +479,54 @@ def risk_extra(R, H):
                 dict(type="line", name="Bitcoin ($)", color=ORANGE, data=H.ser(df.b, 0, "2018-01-01"), scale="left"),
                 dict(type="line", name="Dollar index ", color=GREEN, data=H.ser(df.d, 2, "2018-01-01"), invert=True)])]))
 
-    wk = H.bday_align(gold.rename("g"), btc.rename("b"), dxy.rename("d"), R["fred:DFII5"].rename("r5"),
+    wk = H.bday_align(gold.rename("g"), btc.rename("b"), dxy.rename("d"),
                       R["fred:DFII10"].rename("r10")).dropna().resample("W-FRI").last()
     ch = pd.DataFrame({"g": np.log(wk.g).diff(), "b": np.log(wk.b).diff(), "d": np.log(wk.d).diff(),
-                       "r5": wk.r5.diff(), "r10": wk.r10.diff()}).dropna().iloc[-104:]
-    drv = [("d", "Dollar index"), ("r5", "5Y real yield"), ("r10", "10Y real yield")]
-    vg = [round(float(ch.g.corr(ch[k])), 2) for k, _ in drv]
-    vb = [round(float(ch.b.corr(ch[k])), 2) for k, _ in drv]
+                       "r10": wk.r10.diff()}).dropna()
+    cc = {f"{a}{k}": ch[a].rolling(52).corr(ch[k]) for a in ("g", "b") for k in ("d", "r10")}
     gold_b.append(dict(
-        type="bars", id="gold-btc-corr", title="What gold and bitcoin follow · dollar vs real yields", unit="",
-        categories=[n for _, n in drv], decimals=2,
-        series=[dict(name="Gold", color=YELLOW, values=vg), dict(name="Bitcoin", color=ORANGE, values=vb)],
-        source="Yahoo Finance · US Treasury (TIPS) · weekly changes, last 2 years",
-        info="Correlation of weekly changes over the last two years. A negative bar means the asset falls when the "
-             "driver rises. The longer bar is the better explanation.",
-        brief=bf("2-year correlation of weekly gold and bitcoin moves with the dollar and 5Y / 10Y real yields",
-                 f"Gold: dollar {vg[0]:+.2f}, 10Y real {vg[2]:+.2f} · bitcoin: dollar {vb[0]:+.2f}, 10Y real {vb[2]:+.2f}",
-                 "Tells you which macro driver to watch for each asset",
-                 ["Dollar bar most negative → watch the dollar first",
-                  "Real-yield bar most negative → the classic real-rate model is working"])))
+        type="chart", id="gold-btc-corr", title="What gold and bitcoin follow · dollar vs real yields", window=2200,
+        wide=True, source="Yahoo Finance · US Treasury (TIPS) · rolling 52-week correlation of weekly changes",
+        info="Rolling one-year correlation of weekly moves with the dollar index and the 10Y real yield. Below zero "
+             "means the asset falls when the driver rises; the line further below zero is the better explanation.",
+        brief=bf("Rolling 52-week correlation of weekly gold and bitcoin moves with the dollar and the 10Y real yield",
+                 f"Gold: dollar {cc['gd'].iloc[-1]:+.2f}, real yield {cc['gr10'].iloc[-1]:+.2f} · bitcoin: dollar "
+                 f"{cc['bd'].iloc[-1]:+.2f}, real yield {cc['br10'].iloc[-1]:+.2f}",
+                 "Tells you which macro driver to watch for each asset, and whether that is changing",
+                 ["Dollar line lowest → watch the dollar first",
+                  "Real-yield line lowest → the classic real-rate model is working",
+                  "Both near zero → asset-specific flows are driving"]),
+        panes=[dict(height=170, title="Gold", series=[
+            dict(type="line", name="vs dollar", color=GREEN, data=H.ser(cc["gd"], 2, "2018-01-01"), zero=True),
+            dict(type="line", name="vs 10Y real yield", color=BLUE, data=H.ser(cc["gr10"], 2, "2018-01-01"))]),
+            dict(height=170, title="Bitcoin", series=[
+            dict(type="line", name="vs dollar ", color=GREEN, data=H.ser(cc["bd"], 2, "2018-01-01"), zero=True),
+            dict(type="line", name="vs 10Y real yield ", color=BLUE, data=H.ser(cc["br10"], 2, "2018-01-01"))])]))
 
     spx = R["yf:^GSPC"]
-    fx = {"US dollar investor": None, "Euro investor": 1 / R["yf:EURUSD=X"], "Yen investor": R["yf:JPY=X"],
-          "Sterling investor": 1 / R["yf:GBPUSD=X"]}
-    al = H.bday_align(spx.rename("s"), *[v.rename(k) for k, v in fx.items() if v is not None]).dropna()
-    yr0 = al[al.index <= pd.Timestamp(f"{al.index[-1].year - 1}-12-31")]
-    windows = {}
-    for k, n in {"1 month": 21, "3 months": 63, "YTD": None, "1 year": 252}.items():
-        base = yr0.iloc[-1] if n is None else al.iloc[-1 - n]
-        rs = al.s.iloc[-1] / base.s - 1
-        loc, cur = [], []
-        for name in fx:
-            f = 0.0 if fx[name] is None else al[name].iloc[-1] / base[name] - 1
-            loc.append(round(((1 + rs) * (1 + f) - 1) * 100, 1))
-            cur.append(round(f * 100, 1))
-        windows[k] = dict(series=[dict(name="S&P 500 return in home currency", color=PINK, values=loc),
-                                  dict(name="Currency effect (dollar vs home)", color=CYAN, values=cur)])
-    w = windows["3 months"]["series"]
+    fx = {"Euro": 1 / R["yf:EURUSD=X"], "Yen": R["yf:JPY=X"], "Sterling": 1 / R["yf:GBPUSD=X"]}
+    al = H.bday_align(spx.rename("s"), *[v.rename(k) for k, v in fx.items()]).dropna()
+    al = al[al.index >= al.index[-1] - pd.Timedelta(days=366)]
+    rb = lambda s: (s / s.iloc[0] - 1) * 100
+    st = str(al.index[0].date())
+    usd = rb(al.s)
+    loc = {k: rb(al.s * al[k]) for k in fx}
     eq.append(dict(
-        type="bars", id="eq-foreign", title="S&P 500 for foreign investors · unhedged", unit="%",
-        categories=list(fx), windows=windows, default="3 months", decimals=1,
-        source="Yahoo Finance (^GSPC, EURUSD, USDJPY, GBPUSD)",
-        info="S&P 500 price return measured in each investor's home currency without a currency hedge. The cyan "
-             "bar is the dollar's move against that currency: a rising dollar cushions a fall for foreign holders.",
-        brief=bf("S&P 500 price return for a US, euro, yen and sterling investor (unhedged), and the currency effect",
-                 f"3 months: USD {w[0]['values'][0]:+.1f}% · EUR {w[0]['values'][1]:+.1f}% · JPY {w[0]['values'][2]:+.1f}% "
-                 f"· GBP {w[0]['values'][3]:+.1f}%",
+        type="chart", id="eq-foreign", title="S&P 500 for foreign investors · unhedged, last 12 months", window=370,
+        wide=True, source="Yahoo Finance (^GSPC, EURUSD, USDJPY, GBPUSD)",
+        info="S&P 500 price return over the last year measured in each investor's home currency without a currency "
+             "hedge. A line above the white US-dollar line means the dollar's rise added to the foreign holder's return.",
+        brief=bf("S&P 500 % return over the last 12 months for a US, euro, yen and sterling investor (unhedged)",
+                 f"US {usd.iloc[-1]:+.1f}% · " + " · ".join(f"{k} {v.iloc[-1]:+.1f}%" for k, v in loc.items()),
                  "Foreign money funds a large share of US equity flows; a falling dollar during an equity sell-off is "
                  "the combination that hurts them most",
-                 ["Cyan positive → stronger dollar cushioning foreign losses",
-                  "Cyan negative with S&P falling → double loss: risk of foreign selling"])))
+                 ["Foreign lines above white → stronger dollar cushioning foreign holders",
+                  "Foreign lines below white while the S&P falls → double loss: risk of foreign selling"]),
+        panes=[dict(height=260, series=[
+            dict(type="line", name="US dollar investor %", color=WHITE, data=H.ser(usd, 2, st), zero=True),
+            dict(type="line", name="Euro investor %", color=BLUE, data=H.ser(loc["Euro"], 2, st)),
+            dict(type="line", name="Yen investor %", color=YELLOW, data=H.ser(loc["Yen"], 2, st)),
+            dict(type="line", name="Sterling investor %", color=PINK, data=H.ser(loc["Sterling"], 2, st))])]))
     return cross, gold_b, eq
 
 

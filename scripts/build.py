@@ -1995,7 +1995,7 @@ SECTION_TEXT = {
                          "nominal growth, the deficit, jobs and spending."),
     "decomp": dict(intro="Every yield split into real and inflation legs, and the long end split into the policy path "
                          "and term premia — which piece is driving tells you what kind of move it is."),
-    "fx": dict(intro="Which currency is driving, rate differentials split by leg, and each pair against its yield "
+    "fx": dict(intro="Which currency is driving, the dollar against the 2-year rate gap, and each pair against its yield "
                      "differentials."),
 }
 
