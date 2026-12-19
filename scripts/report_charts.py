@@ -497,11 +497,11 @@ def risk_extra(R, H):
                   "Real-yield line lowest → the classic real-rate model is working",
                   "Both near zero → asset-specific flows are driving"]),
         panes=[dict(height=170, title="Gold", series=[
-            dict(type="line", name="vs dollar", color=GREEN, data=H.ser(cc["gd"], 2, "2018-01-01"), zero=True),
-            dict(type="line", name="vs 10Y real yield", color=BLUE, data=H.ser(cc["gr10"], 2, "2018-01-01"))]),
+            dict(type="line", name="Gold vs dollar", color=GREEN, data=H.ser(cc["gd"], 2, "2018-01-01"), zero=True),
+            dict(type="line", name="Gold vs 10Y real", color=BLUE, data=H.ser(cc["gr10"], 2, "2018-01-01"))]),
             dict(height=170, title="Bitcoin", series=[
-            dict(type="line", name="vs dollar ", color=GREEN, data=H.ser(cc["bd"], 2, "2018-01-01"), zero=True),
-            dict(type="line", name="vs 10Y real yield ", color=BLUE, data=H.ser(cc["br10"], 2, "2018-01-01"))])]))
+            dict(type="line", name="Bitcoin vs dollar", color=GREEN, data=H.ser(cc["bd"], 2, "2018-01-01"), zero=True),
+            dict(type="line", name="Bitcoin vs 10Y real", color=BLUE, data=H.ser(cc["br10"], 2, "2018-01-01"))])]))
 
     spx = R["yf:^GSPC"]
     fx = {"Euro": 1 / R["yf:EURUSD=X"], "Yen": R["yf:JPY=X"], "Sterling": 1 / R["yf:GBPUSD=X"]}
