@@ -62,7 +62,10 @@
 
   // ---------------------------------------------------------------- time-series chart
   const charts = [];
-  const MOBILE = window.matchMedia("(max-width: 640px)").matches;
+  // ?pack = printable intelligence pack: one block per 16:9 page, always laid out at desktop width
+  const PACK = new URLSearchParams(location.search).has("pack");
+  const MOBILE = !PACK && window.matchMedia("(max-width: 640px)").matches;
+  if (PACK) { const vp = document.querySelector('meta[name="viewport"]'); if (vp) vp.content = "width=1320"; }
   // Desktop: charts drawn 35% taller than their spec. Phone: shorter, so a chart fits on one screen.
   const SCALE = MOBILE ? 0.82 : 1.35;
   const paneH = (h) => (MOBILE ? Math.max(Math.round(h * SCALE), h < 60 ? 30 : 90) : Math.round(h * SCALE));
@@ -73,7 +76,7 @@
     const wrap = el("div", { class: "chartwrap" });
     const box = el("div", { class: "chartbox" });
     const total = b.panes.reduce((a, p) => a + (p.height || 200), 0);
-    box.style.height = total + "px";
+    if (!PACK) box.style.height = total + "px";
     wrap.append(box, el("div", { class: "hint" }, MOBILE ? "drag · pinch to zoom" : "drag · click+scroll to zoom · double-click to reset"));
     c.append(legend, wrap);
     const src = source(b); if (src) c.append(src);
@@ -685,6 +688,104 @@
     if (location.hash) { const t = document.getElementById(location.hash.slice(1)); if (t) requestAnimationFrame(() => t.scrollIntoView()); }
   }
 
+  // ---------------------------------------------------------------- intelligence pack (?pack)
+  function renderPack(data) {
+    document.body.classList.add("pack");
+    const upd = new Date(data.updated.replace("Z", ":00Z"));
+    const longDate = upd.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+    const dataTo = dayStr(Date.parse(data.data_to) / 1000);
+    document.title = `JohoBlogs Intelligence Pack · ${longDate}`;
+    const main = document.getElementById("main");
+    main.innerHTML = "";
+    // pages: [{sec, title, blocks}] — a dials block shares the page of the chart that follows it
+    const pages = [];
+    for (const s of data.sections) {
+      let carry = [];
+      const blocks = s.blocks.flatMap((b) => (b.type === "switch" ? (b.options[0] ? b.options[0].blocks.map((x) => ({ ...x, _opt: b.options[0].label })) : []) : [b]));
+      for (const b of blocks) {
+        if (b.type === "note" || !RENDER[b.type]) continue;
+        if (b.type === "dials") { carry.push(b); continue; }
+        const title = (b.title || s.title) + (b._opt && !(b.title || "").includes((b._opt.match(/\(([^)]+)\)/) || [, b._opt])[1]) ? ` · ${b._opt}` : "");
+        // long tables run over several pages instead of shrinking to an unreadable size
+        const ROWS = 17;
+        if (b.type === "table" && b.rows.length > ROWS + 3) {
+          const parts = Math.ceil(b.rows.length / ROWS);
+          for (let k = 0; k < parts; k++)
+            pages.push({ sec: s, title: `${title} (${k + 1}/${parts})`, blocks: [...(k ? [] : carry), { ...b, brief: k ? null : b.brief, rows: b.rows.slice(k * ROWS, (k + 1) * ROWS) }] });
+        } else pages.push({ sec: s, title, blocks: [...carry, b] });
+        carry = [];
+      }
+      if (carry.length) pages.push({ sec: s, title: s.title, blocks: carry });
+    }
+    const first = {};
+    pages.forEach((pg, i) => { pg.n = i + 3; if (!(pg.sec.id in first)) first[pg.sec.id] = pg.n; });
+    const accent = (s) => ACCENT[s.id] || "#3b8cff";
+    const foot = (n) => el("div", { class: "pg-foot" }, el("span", {}, "JohoBlogs · Macro Intelligence Pack"),
+      el("span", {}, `${longDate} · page ${n}`, el("br"), `data to ${dataTo}`));
+    const chips = (cur) => el("nav", { class: "pg-tabs" }, el("a", { href: "#p-2", title: "Contents" }, "⌂"),
+      ...data.sections.filter((s) => s.id in first).map((s) => el("a", { href: `#p-${first[s.id]}`, class: s.id === cur ? "on" : "", style: `--c:${accent(s)}` }, s.tab || s.title)));
+
+    main.append(el("div", { class: "pack-bar" },
+      el("a", { href: location.pathname }, "← Back to dashboard"),
+      el("span", {}, `${pages.length + 2} pages · in the print dialog choose “Save as PDF”`),
+      el("button", { type: "button", onclick: () => window.print() }, "Save as PDF")));
+
+    // cover: generated artwork when present, typeset fallback otherwise
+    const cover = el("div", { class: "pg cover", id: "p-1" });
+    const art = el("div", { class: "cover-art" },
+      el("div", { class: "joho" }, "JOHO"), el("div", { class: "blogs" }, "BLOGS"),
+      el("div", { class: "cover-title" }, "Intelligence Pack"));
+    const img = el("img", { class: "cover-img", src: "pack-cover.png", alt: "JohoBlogs Intelligence Pack" });
+    img.addEventListener("load", () => art.remove());
+    img.addEventListener("error", () => img.remove());
+    cover.append(art, img, el("div", { class: "cover-band" },
+      el("div", {}, el("div", { class: "cover-date" }, longDate), el("div", { class: "cover-sub" }, `Macro regimes, rates, cross-asset, gold, FX and AI-trade flows · data to ${dataTo}`)),
+      el("div", { class: "cover-secs" }, ...data.sections.filter((s) => s.id in first).map((s) =>
+        el("a", { href: `#p-${first[s.id]}`, style: `--c:${accent(s)}` }, el("i"), s.tab || s.title)))));
+    main.append(cover);
+
+    // contents
+    const toc = el("div", { class: "toc" });
+    for (const s of data.sections) {
+      const mine = pages.filter((pg) => pg.sec === s);
+      if (!mine.length) continue;
+      toc.append(el("div", { class: "toc-sec", style: `--c:${accent(s)}` },
+        el("h4", {}, el("span", {}, s.num), s.title),
+        ...mine.map((pg) => el("a", { href: `#p-${pg.n}` }, el("span", {}, pg.title), el("b", {}, pg.n)))));
+    }
+    main.append(el("div", { class: "pg", id: "p-2", style: "--sec:#c9b48a" },
+      el("div", { class: "pg-top" }, el("div", {}, el("div", { class: "pg-kick" }, "JohoBlogs · Intelligence Pack"), el("h2", {}, "Contents")),
+        el("div", { class: "pg-note" }, "Every entry is a link. The tab row on each page jumps between sections; ⌂ returns here.")),
+      el("div", { class: "pg-body" }, el("div", { class: "pg-in" }, toc)), foot(2)));
+
+    for (const pg of pages) {
+      const acc = accent(pg.sec);
+      const side = pg.blocks.length > 1 && pg.blocks[0].type === "dials";
+      const inner = el("div", { class: "pg-in" + (side ? " side" : "") });
+      const body = el("div", { class: "pg-body" }, inner);
+      const page = el("div", { class: "pg", id: `p-${pg.n}`, style: `--sec:${acc};--accent:${acc}` },
+        el("div", { class: "pg-top" }, el("div", {}, el("div", { class: "pg-kick" }, `Section ${pg.sec.num} · ${pg.sec.tab || pg.sec.title}`), el("h2", {}, pg.title)),
+          el("div", { class: "pg-brand" }, "JohoBlogs", el("br"), "Intelligence Pack")),
+        chips(pg.sec.id), body, foot(pg.n));
+      main.append(page);
+      for (const b of pg.blocks) {
+        let node;
+        try { node = RENDER[b.type](b); } catch (e) { console.error(b.id, e); node = el("div", { class: "card" }, `Could not draw ${b.title || b.id}.`); }
+        if (node.querySelector && node.querySelector(".chartbox")) node.classList.add("grow");
+        inner.append(node);
+      }
+    }
+    // pages whose content is taller than the page are scaled down to fit (charts then fill the space left)
+    const fit = () => document.querySelectorAll(".pg-in").forEach((inn) => {
+      inn.style.zoom = ""; inn.style.height = "";
+      const have = inn.parentElement.clientHeight, need = inn.scrollHeight;
+      if (need > have + 2) { const z = Math.max(0.4, have / need); inn.style.zoom = String(z); inn.style.height = have / z + "px"; }
+    });
+    [300, 1200, 3000].forEach((ms) => setTimeout(fit, ms));
+    window.addEventListener("beforeprint", fit);
+    if (location.hash) { const t = document.getElementById(location.hash.slice(1)); if (t) setTimeout(() => t.scrollIntoView(), 400); }
+  }
+
   function fillOrphans(grid) {
     const isFull = (c) => c.classList.contains("wide") || c.classList.contains("note-card");
     let open = null;
@@ -699,7 +800,7 @@
   const helpBtn = document.getElementById("help-btn");
   helpBtn.addEventListener("click", () => { const h = document.getElementById("help"); h.hidden = !h.hidden; helpBtn.setAttribute("aria-expanded", String(!h.hidden)); });
 
-  fetch("data.json", { cache: "no-cache" }).then((r) => r.json()).then(render).catch((e) => {
+  fetch("data.json", { cache: "no-cache" }).then((r) => r.json()).then(PACK ? renderPack : render).catch((e) => {
     document.getElementById("updated").textContent = "Could not load data.json";
     console.error(e);
   });

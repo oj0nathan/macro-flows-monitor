@@ -315,3 +315,79 @@ table.gt { border-collapse: separate; border-spacing: 3px; }
   .dial .meta { font-size: 9px; }
   table.gt td.gc { white-space: normal; }
 }
+
+/* ---------------------------------------------------------------- export button + intelligence pack (?pack) */
+.export-btn { text-decoration: none; color: #e7d9b8; border-color: #8a7550; }
+.export-btn:hover { border-color: #e7d9b8; }
+body.pack { border-left: 0; background: #111; }
+body.pack > .top, body.pack > .help, body.pack > .tabs, body.pack > .tape, body.pack > .foot { display: none; }
+body.pack main { max-width: none; padding: 0 0 40px; }
+.pack-bar { position: sticky; top: 0; z-index: 30; display: flex; gap: 18px; align-items: center; justify-content: center;
+  padding: 10px; background: #000e; border-bottom: 1px solid var(--line); font: 12px var(--mono); color: var(--muted); }
+.pack-bar a { color: var(--muted); text-decoration: none; }
+.pack-bar a:hover { color: var(--text); }
+.pack-bar button { background: #e7d9b8; color: #000; border: 0; border-radius: 2px; padding: 7px 16px; font: 700 12px var(--mono);
+  letter-spacing: .14em; text-transform: uppercase; cursor: pointer; }
+.pg { width: 1280px; height: 720px; margin: 24px auto 0; background: #000; position: relative; overflow: hidden;
+  display: flex; flex-direction: column; padding: 22px 34px 14px; border-left: 4px solid var(--sec, #3b8cff); --accent: var(--sec, #3b8cff); }
+.pg-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; }
+.pg-kick { font: 10.5px var(--mono); letter-spacing: .3em; text-transform: uppercase; color: var(--sec); }
+.pg h2 { margin: 2px 0 0; font: 700 30px/1.05 var(--head); text-transform: uppercase; letter-spacing: .01em; color: var(--sec); }
+.pg-brand { font: 10px/1.5 var(--mono); letter-spacing: .3em; text-transform: uppercase; color: #8a7550; text-align: right; }
+.pg-note { font-size: 12px; color: var(--muted); max-width: 420px; text-align: right; }
+.pg-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.pg-tabs { flex-wrap: nowrap; }
+.pg-tabs a { --c: #8a94a0; color: var(--c); text-decoration: none; font: 9px var(--mono); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap;
+  padding: 3px 7px; border: 1px solid color-mix(in srgb, var(--c) 65%, transparent); border-radius: 2px; }
+.pg-tabs a.on { background: var(--c); color: #000; font-weight: 700; }
+.pg-body { flex: 1; min-height: 0; overflow: hidden; }
+.pg-in { height: 100%; display: flex; flex-direction: column; gap: 10px; }
+.pg-in > .card { flex: none; }
+.pg-in > .card.grow { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* regime pages: gauges in a right-hand column, chart takes the rest */
+.pg-in.side { flex-direction: row-reverse; }
+.pg-in.side > .card:first-child { width: 250px; flex: none; }
+.pg-in.side > .card.grow { min-width: 0; }
+.pg-in.side .dials { grid-template-columns: 1fr; gap: 8px; }
+.pg-in.side .dial svg { width: 110px; height: 62px; }
+.pg-in.side .lvl .big { font-size: 32px; }
+.pg .card h3, .pg .info-btn, .pg .info, .pg .hint { display: none; }
+.pg .card .head:not(:has(.pill)) { display: none; }
+.pg .card.grow .chartwrap { flex: 1; min-height: 240px; }
+.pg .card.grow .chartbox { height: 100%; }
+.pg .rrg { max-width: 560px; margin: 0 auto; }
+.pg .brief { margin-bottom: 8px; padding: 6px 11px; font-size: 12px; }
+.pg-foot { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line);
+  font: 9.5px/1.5 var(--mono); letter-spacing: .22em; text-transform: uppercase; color: #8a7550; }
+.pg-foot span:last-child { text-align: right; color: var(--faint); }
+/* cover */
+.pg.cover { padding: 0; border-left: 0; background: #e6dcc7; }
+.cover-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cover-art { position: absolute; inset: 26px 26px 150px; border: 1.5px solid #a8977a; border-radius: 4px; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; color: #141414; background: radial-gradient(ellipse at 15% 20%, #d9cbb0 0, transparent 45%), radial-gradient(ellipse at 85% 85%, #d6c7aa 0, transparent 40%); }
+.cover-art .joho { font: 500 150px/1 "Bodoni Moda", Didot, "Times New Roman", serif; letter-spacing: .02em; }
+.cover-art .blogs { font: 500 15px Montserrat, sans-serif; letter-spacing: .5em; margin: 14px 0 34px; padding-left: .5em; }
+.cover-art .cover-title { font: 500 34px "Bodoni Moda", Didot, serif; letter-spacing: .28em; text-transform: uppercase; color: #5a4a30; padding-left: .28em; }
+.cover-band { position: absolute; left: 0; right: 0; bottom: 0; height: 124px; background: #000; display: flex; justify-content: space-between;
+  align-items: center; gap: 30px; padding: 0 40px; border-top: 3px solid #c9b48a; }
+.cover-date { font: 700 34px/1.05 var(--head); text-transform: uppercase; letter-spacing: .04em; color: #e7d9b8; }
+.cover-sub { font: 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-top: 6px; }
+.cover-secs { display: grid; grid-template-columns: repeat(3, auto); gap: 6px 22px; }
+.cover-secs a { --c: #8a94a0; display: flex; align-items: center; gap: 7px; color: var(--text); text-decoration: none; font: 9.5px var(--mono); letter-spacing: .16em; text-transform: uppercase; }
+.cover-secs i { width: 8px; height: 8px; background: var(--c); }
+/* contents */
+.toc { columns: 4; column-gap: 26px; }
+.toc-sec { break-inside: avoid; margin-bottom: 16px; --c: #8a94a0; }
+.toc-sec h4 { margin: 0 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--c); color: var(--c); font: 700 15px var(--head); text-transform: uppercase; letter-spacing: .06em; }
+.toc-sec h4 span { opacity: .6; margin-right: 8px; }
+.toc-sec a { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0 2px 8px; border-left: 2px solid color-mix(in srgb, var(--c) 50%, transparent);
+  color: #c5ced8; text-decoration: none; font-size: 11px; line-height: 1.35; margin-bottom: 3px; }
+.toc-sec a:hover { color: #fff; }
+.toc-sec a b { font: 10px var(--mono); color: var(--faint); }
+@page { size: 13.333in 7.5in; margin: 0; }
+@media print {
+  html, body.pack { background: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .pack-bar { display: none; }
+  body.pack main { padding: 0; }
+  .pg { margin: 0; break-after: page; page-break-after: always; }
+}
