@@ -188,10 +188,11 @@
     const placeTitles = () => {
       // pane rows are the tall <tr>s; 1px separator rows sit between them, the time axis is last
       const rows = [...box.querySelectorAll("table tr")];
-      const tops = []; const base = box.getBoundingClientRect().top;
-      rows.slice(0, -1).forEach((r) => { const rc = r.getBoundingClientRect(); if (rc.height > 4) tops.push(rc.top - base); });
+      const tops = [], hts = []; const base = box.getBoundingClientRect().top;
+      rows.slice(0, -1).forEach((r) => { const rc = r.getBoundingClientRect(); if (rc.height > 4) { tops.push(rc.top - base); hts.push(rc.height); } });
       if (tops.length < b.panes.length) return;
-      titles.forEach(([i, t]) => { t.style.top = (tops[i] + 4) + "px"; });
+      let lw = 0; try { lw = chart.priceScale("left").width() || 0; } catch (e) { lw = 0; }
+      titles.forEach(([i, t]) => { const mini = hts[i] < 30; t.classList.toggle("mini", mini); t.style.top = (tops[i] + (mini ? 2 : 4)) + "px"; t.style.left = (lw + 6) + "px"; });
     };
     [60, 400, 1500].forEach((ms) => setTimeout(placeTitles, ms));
     new ResizeObserver(placeTitles).observe(box);
@@ -333,7 +334,7 @@
         if (v != null) {
           svg.append(svgEl("rect", { x, y: y(v), width: w, height: H - B - y(v), fill: "#4c9aff", opacity: 0.85, rx: 2 }));
           if (i % vstep === 0 || i === n - 1) {
-            svg.append(svgEl("text", { x: tx, y: y(Math.max(v, p ?? v)) - 15, "text-anchor": anc, style: "fill:#e6edf3;font-size:10.5px" }, v.toFixed(2)));
+            svg.append(svgEl("text", { x: tx, y: y(Math.max(v, p ?? v)) - (p != null ? 18 : 5), "text-anchor": anc, style: "fill:#e6edf3;font-size:10.5px" }, v.toFixed(2)));
             if (p != null) { const d = Math.round((v - p) * 100); svg.append(svgEl("text", { x: tx, y: y(Math.max(v, p)) - 4, "text-anchor": anc, style: `font-size:10px;fill:${d > 0 ? "#ff5c5c" : d < 0 ? "#2ecc71" : "#8b98a8"}` }, (d > 0 ? "+" : "") + d + "bp")); }
           }
         }
@@ -650,6 +651,7 @@
   function render(data) {
     const upd = new Date(data.updated.replace("Z", ":00Z"));
     const status = document.getElementById("updated");
+    const yrEl = document.getElementById("yr"); if (yrEl) yrEl.textContent = String(upd.getFullYear());
     status.innerHTML = "";
     const ago = (d) => { const m = Math.max(0, Math.round((Date.now() - d) / 60000)); return m < 60 ? `${m}m ago` : m < 2880 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
     status.append(`Updated ${ago(upd)} · data to ${dayStr(Date.parse(data.data_to) / 1000)}`);
@@ -688,6 +690,13 @@
     if (location.hash) { const t = document.getElementById(location.hash.slice(1)); if (t) requestAnimationFrame(() => t.scrollIntoView()); }
   }
 
+  const PACK_URL = "https://github.com/oj0nathan/macro-flows-monitor/releases/download/pack/JohoBlogs_Intelligence_Pack.pdf";
+  const DISCLAIMER = [
+    "This material is published by JohoBlogs for general information and education only. It is not investment, financial, legal or tax advice, and it is not a recommendation, solicitation or offer to buy or sell any security, currency, commodity, derivative or other instrument.",
+    "Nothing here takes into account your objectives, financial situation or needs. Markets carry risk, including the loss of capital. Past performance, and the past behaviour of any model shown, is not a reliable indicator of future results.",
+    "The models are simplified and built from free public data that may be delayed, revised, incomplete or wrong. Readings can change after publication. No representation or warranty is made as to accuracy or completeness.",
+    "Do your own research and consider speaking with a licensed financial adviser before making any investment decision. JohoBlogs accepts no liability for any loss arising from the use of this material.",
+  ];
   // ---------------------------------------------------------------- intelligence pack (?pack)
   function renderPack(data) {
     document.body.classList.add("pack");
@@ -720,26 +729,25 @@
     const first = {};
     pages.forEach((pg, i) => { pg.n = i + 3; if (!(pg.sec.id in first)) first[pg.sec.id] = pg.n; });
     const accent = (s) => ACCENT[s.id] || "#3b8cff";
-    const foot = (n) => el("div", { class: "pg-foot" }, el("span", {}, "JohoBlogs · Macro Intelligence Pack"),
+    const yr = upd.getFullYear();
+    const foot = (n) => el("div", { class: "pg-foot" }, el("span", {}, `© ${yr} JohoBlogs · Macro Intelligence Pack`, el("br"), "For information only · not investment advice"),
       el("span", {}, `${longDate} · page ${n}`, el("br"), `data to ${dataTo}`));
     const chips = (cur) => el("nav", { class: "pg-tabs" }, el("a", { href: "#p-2", title: "Contents" }, "⌂"),
       ...data.sections.filter((s) => s.id in first).map((s) => el("a", { href: `#p-${first[s.id]}`, class: s.id === cur ? "on" : "", style: `--c:${accent(s)}` }, s.tab || s.title)));
 
     main.append(el("div", { class: "pack-bar" },
       el("a", { href: location.pathname }, "← Back to dashboard"),
-      el("span", {}, `${pages.length + 2} pages · in the print dialog choose “Save as PDF”`),
-      el("button", { type: "button", onclick: () => window.print() }, "Save as PDF")));
+      el("span", {}, `${pages.length + 3} pages`),
+      el("a", { class: "dl", href: PACK_URL, download: "" }, "Download PDF")));
 
-    // cover: generated artwork when present, typeset fallback otherwise
+    // cover: white wordmark on black
     const cover = el("div", { class: "pg cover", id: "p-1" });
     const art = el("div", { class: "cover-art" },
       el("div", { class: "joho" }, "JOHO"), el("div", { class: "blogs" }, "BLOGS"),
       el("div", { class: "cover-title" }, "Intelligence Pack"));
-    const img = el("img", { class: "cover-img", src: "pack-cover.png", alt: "JohoBlogs Intelligence Pack" });
-    img.addEventListener("load", () => art.remove());
-    img.addEventListener("error", () => img.remove());
-    cover.append(art, img, el("div", { class: "cover-band" },
-      el("div", {}, el("div", { class: "cover-date" }, longDate), el("div", { class: "cover-sub" }, `Macro regimes, rates, cross-asset, gold, FX and AI-trade flows · data to ${dataTo}`)),
+    cover.append(art, el("div", { class: "cover-band" },
+      el("div", {}, el("div", { class: "cover-date" }, longDate), el("div", { class: "cover-sub" }, `Macro regimes, rates, cross-asset, gold, FX and AI-trade flows · data to ${dataTo}`),
+        el("div", { class: "cover-copy" }, `© ${yr} JohoBlogs · All rights reserved · Not investment advice`)),
       el("div", { class: "cover-secs" }, ...data.sections.filter((s) => s.id in first).map((s) =>
         el("a", { href: `#p-${first[s.id]}`, style: `--c:${accent(s)}` }, el("i"), s.tab || s.title)))));
     main.append(cover);
@@ -775,6 +783,14 @@
         inner.append(node);
       }
     }
+    const lastN = pages.length + 3;
+    main.append(el("div", { class: "pg disc", id: `p-${lastN}`, style: "--sec:#c9b48a" },
+      el("div", { class: "pg-top" }, el("div", {}, el("div", { class: "pg-kick" }, "JohoBlogs · Intelligence Pack"), el("h2", {}, "Important information"))),
+      el("div", { class: "pg-body" }, el("div", { class: "pg-in" },
+        ...DISCLAIMER.map((t) => el("p", {}, t)),
+        el("p", { class: "src-note" }, "Data: FRED (Federal Reserve Bank of St. Louis), U.S. Treasury, Yahoo Finance, CFTC Commitments of Traders, Bank of England, Deutsche Bundesbank, Japan Ministry of Finance, Bank of Canada. Charts drawn with TradingView Lightweight Charts™."),
+        el("p", { class: "copy" }, `© ${yr} JohoBlogs. All rights reserved. No part of this pack may be reproduced or redistributed without permission.`))),
+      foot(lastN)));
     // pages whose content is taller than the page are scaled down to fit (charts then fill the space left)
     const fit = () => document.querySelectorAll(".pg-in").forEach((inn) => {
       inn.style.zoom = ""; inn.style.height = "";

@@ -4,6 +4,9 @@ on:
   schedule:
     - cron: "17 */3 * * *"   # every 3 hours
   workflow_dispatch: {}       # "Run workflow" button in the Actions tab
+  push:                       # rebuild (and re-render the PDF pack) when the site code changes
+    branches: [main]
+    paths: ["public/app.js", "public/style.css", "public/index.html", "scripts/**", ".github/workflows/refresh.yml"]
 
 permissions:
   contents: write
@@ -38,3 +41,20 @@ jobs:
             git commit -m "data: refresh $(date -u +'%Y-%m-%d %H:%M UTC')"
             git push
           fi
+      - name: Render the PDF intelligence pack
+        run: |
+          python -m http.server 8765 -d public >/dev/null 2>&1 &
+          sleep 2
+          google-chrome --headless=new --no-sandbox --disable-gpu --no-pdf-header-footer \
+            --virtual-time-budget=30000 --run-all-compositor-stages-before-draw \
+            --print-to-pdf=JohoBlogs_Intelligence_Pack.pdf "http://localhost:8765/?pack"
+          ls -l JohoBlogs_Intelligence_Pack.pdf
+      - name: Publish the pack (Export PDF button downloads this file)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view pack >/dev/null 2>&1; then
+            gh release create pack --title "JohoBlogs Intelligence Pack (latest)" \
+              --notes "Rebuilt automatically with every data refresh. For information only, not investment advice." --latest=false
+          fi
+          gh release upload pack JohoBlogs_Intelligence_Pack.pdf --clobber
