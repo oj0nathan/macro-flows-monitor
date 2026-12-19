@@ -186,11 +186,11 @@ MONTH_CODES = "FGHJKMNQUVXZ"
 # S&P 500 sector SPDR ETFs: name, colour, approximate index weight (%) on WEIGHT_ANCHOR. Free data has no daily
 # index weights, so weights are drifted from this snapshot by each sector's relative price move.
 SECTORS = {
-    "XLK": ("Info Tech", "#4c9aff", 32.0), "XLF": ("Financials", "#2ecc71", 13.5),
-    "XLY": ("Consumer Disc", "#ff9f43", 10.5), "XLC": ("Comm Services", "#b18cff", 9.5),
-    "XLV": ("Health Care", "#22d3ee", 9.5), "XLI": ("Industrials", "#f5c542", 8.5),
-    "XLP": ("Consumer Staples", "#f472b6", 5.5), "XLE": ("Energy", "#ff5c5c", 3.0),
-    "XLU": ("Utilities", "#2dd4bf", 2.5), "XLRE": ("Real Estate", "#c08457", 2.0),
+    "XLK": ("Info Tech", "#5B9DFF", 32.0), "XLF": ("Financials", "#3DDC84", 13.5),
+    "XLY": ("Consumer Disc", "#FF9F4A", 10.5), "XLC": ("Comm Services", "#B79CFF", 9.5),
+    "XLV": ("Health Care", "#5FD3E8", 9.5), "XLI": ("Industrials", "#F2CF5B", 8.5),
+    "XLP": ("Consumer Staples", "#FF7EB6", 5.5), "XLE": ("Energy", "#FF5A5F", 3.0),
+    "XLU": ("Utilities", "#3FD0B5", 2.5), "XLRE": ("Real Estate", "#C98A4B", 2.0),
     "XLB": ("Materials", "#9aa4b2", 2.0),
 }
 WEIGHT_ANCHOR = "2025-06-30"
@@ -350,8 +350,8 @@ def chg_at(s, days_back):
 
 
 # Palette (kept in sync with public/style.css)
-C = dict(blue="#4c9aff", orange="#ff9f43", green="#2ecc71", red="#ff5c5c", purple="#b18cff",
-         cyan="#22d3ee", yellow="#f5c542", gray="#9aa4b2", white="#e6edf3", pink="#f472b6", teal="#2dd4bf")
+C = dict(blue="#5B9DFF", orange="#FF9F4A", green="#3DDC84", red="#FF5A5F", purple="#B79CFF",
+         cyan="#5FD3E8", yellow="#F2CF5B", gray="#9aa4b2", white="#e6edf3", pink="#FF7EB6", teal="#3FD0B5")
 
 # ----------------------------------------------------------------------------
 # Regime engine (used for US 10Y and gold)
@@ -618,7 +618,7 @@ def sec_decomp(R):
 
 CURVE_REG = ["Bull steepener", "Bull flattener", "Bear steepener", "Bear flattener", "Twist steepener",
              "Twist flattener"]
-CURVE_COL = ["#22c55e", "#86efac", "#ef4444", "#fca5a5", "#a78bfa", "#f5c542"]
+CURVE_COL = ["#3DDC84", "#9BE8B8", "#FF5A5F", "#FFA3A6", "#B79CFF", "#F2CF5B"]
 TRIGGER = {
     0: "Stays while front-end yields fall faster than the long end (cuts being priced). Flips to bull flattener "
        "if the long end starts to rally harder (growth scare / duration bid).",
@@ -731,7 +731,7 @@ XREG = []
 for i in range(8):
     s, y, d = (i >> 2) & 1, (i >> 1) & 1, i & 1
     XREG.append(f"Stocks {'▲' if s else '▼'} · Yields {'▲' if y else '▼'} · Dollar {'▲' if d else '▼'}")
-XCOL = ["#ef4444", "#f97316", "#a78bfa", "#ec4899", "#22c55e", "#14b8a6", "#3b82f6", "#f5c542"]
+XCOL = ["#FF5A5F", "#FF9F4A", "#B79CFF", "#FF7EB6", "#3DDC84", "#3FD0B5", "#5B9DFF", "#F2CF5B"]
 
 
 def sec_cross(R, y10):
@@ -951,7 +951,7 @@ def dial_item(title, sig, on, off, on_c, off_c, meta, win=252):
 
 
 QUAD = ["Stocks ↑ · Bonds ↑", "Stocks ↑ · Bonds ↓", "Stocks ↓ · Bonds ↑", "Stocks ↓ · Bonds ↓"]
-QUAD_COL = ["#2dd4bf", "#2ecc71", "#4c9aff", "#ff5c5c"]
+QUAD_COL = ["#3FD0B5", "#3DDC84", "#5B9DFF", "#FF5A5F"]
 QUAD_READ = ["liquidity-driven: easing helps both", "risk-on: growth up, rates up",
              "risk-off: flight to quality", "rates / inflation shock: nowhere to hide"]
 
@@ -1160,8 +1160,8 @@ def sec_equities(R, curve_codes):
 # 09 The Storm — ports of the user's own TradingView Pine models
 # (Storm COV Regime · Storm COV (UB/ES/CL) · Storm N-ATR Ladder · Storm CS Oscillator)
 # ----------------------------------------------------------------------------
-STORM_PURPLE, STORM_YELLOW, STORM_GRAY = "#bf00ff", "#ffff00", "#787b86"
-NATR_COL = ["#990000", "#FF6666", "#009900", "#00FF00"]  # low&contr, low&exp, high&contr, high&exp
+STORM_PURPLE, STORM_YELLOW, STORM_GRAY = "#E879F9", "#F2CF5B", "#787b86"
+NATR_COL = ["#A8323A", "#FF5A5F", "#2A9D5C", "#3DDC84"]  # low&contr, low&exp, high&contr, high&exp
 NATR_TXT = ["LOW & CONTRACTING", "LOW & EXPANDING", "HIGH & CONTRACTING", "HIGH & EXPANDING"]
 STORM_NAMES = ("UB", "ES", "CL")
 
@@ -1231,13 +1231,13 @@ def sec_storm(R):
     avg20 = sum(r.abs() for r in rho20.values()) / 3
     a_now = float(avg20.iloc[-1])
     strength_ = "STRONG" if a_now > 0.6 else "MODERATE" if a_now > 0.3 else "WEAK"
-    cols = {"UB": "#00ff9d", "ES": "#00b0ff", "CL": "#ff9100"}
+    cols = {"UB": "#4EE6A0", "ES": "#6FB8FF", "CL": "#FF9F4A"}
     covc = dict(type="chart", id="storm-cov", title="Storm COV · vol-adjusted returns + covariance", window=365,
                 wide=True,
                 source="Yahoo Finance · port of your Pine script 'Storm COV (UB/ES/CL)' · 20-obs return ÷ "
                        "population σ of 1-obs changes (21) · ρ over 20 obs",
                 current=dict(name=f"Avg |ρ| {a_now:.2f} {strength_} · VA-ret UB {va['UB'].iloc[-1]:+.2f} · "
-                                  f"ES {va['ES'].iloc[-1]:+.2f} · CL {va['CL'].iloc[-1]:+.2f}", color="#ee00ff"),
+                                  f"ES {va['ES'].iloc[-1]:+.2f} · CL {va['CL'].iloc[-1]:+.2f}", color="#E879F9"),
                 info="Each line is a 20-day return divided by that asset's own daily volatility, so bonds, stocks "
                      "and oil sit on one scale (±2 is a big move). The lower pane is the average absolute 20-day "
                      "correlation between them on a 0–1 axis: STRONG above 0.6, WEAK below 0.3.",
@@ -1245,7 +1245,7 @@ def sec_storm(R):
                            dict(type="line", name=k, color=cols[k], data=ser(va[k], 2), zero=(k == "UB"))
                            for k in STORM_NAMES]),
                        dict(height=110, series=[
-                           dict(type="area", name="Avg |ρ| (COV)", color="#ee00ff", data=ser(avg20, 3),
+                           dict(type="area", name="Avg |ρ| (COV)", color="#E879F9", data=ser(avg20, 3),
                                 levels=[dict(price=0.6, color=C["green"]), dict(price=0.3, color=C["yellow"])])])])
 
     def rcell(v):
@@ -1265,8 +1265,8 @@ def sec_storm(R):
         cells.append(dict(text=f"{v:+.2f}", color=C["green"] if v >= 0 else C["red"]))
         cells.append(dict(text=f"{chg[k].rolling(21).std(ddof=0).iloc[-1]:.2f}%", dim=True))
         rows.append(dict(name=k, color=cols[k], cells=cells))
-    rows.append(dict(name="AVG |ρ|", color="#ee00ff",
-                     cells=[dict(text=f"{a_now:.2f}", color="#ee00ff"),
+    rows.append(dict(name="AVG |ρ|", color="#E879F9",
+                     cells=[dict(text=f"{a_now:.2f}", color="#E879F9"),
                             dict(text=strength_, color=C["green"] if a_now > 0.6 else C["yellow"] if a_now > 0.3 else STORM_GRAY),
                             dict(text=""), dict(text=""), dict(text="")]))
     covtbl = dict(type="table", id="storm-cov-mx", title="Correlation matrix · 20 days",
@@ -1322,7 +1322,7 @@ def sec_storm(R):
                           dict(type="band", data=cat(cs_reg), colors=cs_col, labels=cs_txt)]),
                       dict(height=180, series=[
                           dict(type="area", name="UB vs ES", color=C["green"], data=ser(m1, 2), zero=True),
-                          dict(type="line", name="UB vs CL", color="#a3e635", data=ser(m2, 2), width=1.4)])])
+                          dict(type="line", name="UB vs CL", color="#C6E26B", data=ser(m2, 2), width=1.4)])])
 
     # ---- PEMA / PEMA Threshold board
     board = [("UB (Ultra bond)", R["yf:UB=F"], 2), ("ES (S&P)", R["yf:ES=F"], 2), ("NQ (Nasdaq)", R["yf:NQ=F"], 2),
@@ -1375,7 +1375,7 @@ def sec_storm(R):
 # Ports of the user's own TradingView Pine scripts (replace the earlier home-made versions)
 # ----------------------------------------------------------------------------
 PINE_EXTRA_YF = ["AUDJPY=X", "MXNJPY=X", "CHF=X", "CAD=X", "SPY", "RSP", "ORCL", "IGV", "NQ=F", "RTY=F", "SI=F"]
-NEON = ["#00e5ff", "#ff9100", "#ff1744", "#00e676", "#d500f9", "#ffea00"]
+NEON = ["#5FD3E8", "#FF9F4A", "#FF5A5F", "#3DDC84", "#E879F9", "#F2CF5B"]
 
 
 def stack_block(bid, title, comps, total, *, source, info, current, window=365, extra_panes=None, total_name="Actual return %"):
@@ -1441,7 +1441,7 @@ def attr_section_block(bid, title, target, factors, colors, *, n_pc, src, info):
                       current=dict(name=f"20d {total.dropna().iloc[-1]:+.2f}% · top {top} {last[top]:+.2f}% · "
                                         f"residual {resid.dropna().iloc[-1]:+.2f}% · R² {r2.dropna().iloc[-1]:.2f}",
                                    color=colors[list(factors).index(top)]),
-                      extra_panes=[dict(height=70, series=[dict(type="line", name="R² (1-bar fit)", color=C["cyan"],
+                      extra_panes=[dict(height=70, series=[dict(type="line", name="R² (1-bar fit)", color=C["white"],
                                                                 data=ser(r2, 2))])])
     tbl = dict(type="table", id=bid + "-t", title=title.split("·")[0].strip() + " · betas & contributions",
                head=["Factor", "β", "Contrib %"],
@@ -1472,19 +1472,19 @@ def cfr_cov_blocks(R):
     avg = sum(r.abs() for r in rho.values()) / 3
     a = float(avg.iloc[-1])
     st = "STRONG" if a > 0.6 else "MODERATE" if a > 0.3 else "WEAK"
-    cols = {"ES": "#00ff9d", "US10Y": "#00b0ff", "DXY": "#ff9100"}
+    cols = {"ES": "#4EE6A0", "US10Y": "#6FB8FF", "DXY": "#FF9F4A"}
     chart = dict(type="chart", id="cfr-cov", title="CFR Cross-Asset COV · ES vs US10Y vs DXY", window=365, wide=True,
                  source="Yahoo Finance (ES=F, DX-Y.NYB) · US Treasury (10Y) · port of your Pine 'CFR Cross-Asset — "
                         "Vol-Adjusted Returns + Covariance' · 20-obs window ÷ population σ (21) · ρ over 20 obs",
                  current=dict(name=f"Avg |ρ| {a:.2f} {st} · VA-ret ES {va.ES.iloc[-1]:+.2f} · 10Y "
-                                   f"{va.US10Y.iloc[-1]:+.2f} · DXY {va.DXY.iloc[-1]:+.2f}", color="#ee00ff"),
+                                   f"{va.US10Y.iloc[-1]:+.2f} · DXY {va.DXY.iloc[-1]:+.2f}", color="#E879F9"),
                  info="Vol-adjusted 20-day moves of the S&P future, the 10Y yield (in bp) and the dollar, each "
                       "divided by its own daily volatility so they share one scale. Lower pane: average absolute "
                       "20-day correlation of their daily changes — above 0.6 one macro story is moving all three, "
                       "below 0.3 they trade on their own drivers.",
                  panes=[dict(height=210, series=[dict(type="line", name=k, color=cols[k], data=ser(va[k], 2),
                                                       zero=(k == "ES")) for k in mode]),
-                        dict(height=110, series=[dict(type="area", name="Avg |ρ| (COV)", color="#ee00ff",
+                        dict(height=110, series=[dict(type="area", name="Avg |ρ| (COV)", color="#E879F9",
                                                       data=ser(avg, 3), levels=[dict(price=0.6, color=C["green"]),
                                                                                 dict(price=0.3, color=C["yellow"])])])])
     rows = []
@@ -1502,7 +1502,7 @@ def cfr_cov_blocks(R):
         cells.append(dict(text=f"{v:+.2f}", color=C["green"] if v >= 0 else C["red"]))
         cells.append(dict(text=f"{vol[k].iloc[-1]:.2f}{'bp' if mode[k] == 'bp' else '%'}", dim=True))
         rows.append(dict(name=k, color=cols[k], cells=cells))
-    rows.append(dict(name="AVG |ρ|", color="#ee00ff", cells=[dict(text=f"{a:.2f}", color="#ee00ff"), dict(text=st),
+    rows.append(dict(name="AVG |ρ|", color="#E879F9", cells=[dict(text=f"{a:.2f}", color="#E879F9"), dict(text=st),
                                                              dict(text=""), dict(text=""), dict(text="")]))
     tbl = dict(type="table", id="cfr-cov-t", title="Correlation matrix · 20 days", head=["ρ 20d", "ES", "US10Y", "DXY",
                                                                                          "VA-RET", "σ 1-bar"],
@@ -1523,16 +1523,16 @@ def rate_decomp_blocks(df, t=10, win=63):
                         "nominal − real so the identity holds exactly",
                  current=dict(name=f"ΔNom {dn.iloc[-1]:+.1f}bp = ΔReal {dr.iloc[-1]:+.1f} + ΔInf {di.iloc[-1]:+.1f} · "
                                    f"driver {drv} ({max(sh.iloc[-1], 100 - sh.iloc[-1]):.0f}%)",
-                              color="#4A90D9" if drv == "REAL" else "#C77A2E"),
+                              color="#5B9DFF" if drv == "REAL" else "#C98A4B"),
                  info=f"Rolling {win}-business-day change in the {t}Y nominal yield (white) stacked into the real-yield "
                       "contribution (blue) and the inflation-expectations contribution (copper), both in bp. Shares "
                       "use absolute values so opposing moves still give sensible weights.",
                  panes=[dict(height=230, series=[
-                            dict(type="stack", components=[dict(name="Real contribution", color="#4A90D9", data=ser(dr, 1)),
-                                                           dict(name="Inflation contribution", color="#C77A2E",
+                            dict(type="stack", components=[dict(name="Real contribution", color="#5B9DFF", data=ser(dr, 1)),
+                                                           dict(name="Inflation contribution", color="#C98A4B",
                                                                 data=ser(di, 1))]),
                             dict(type="line", name="Δ nominal (bp)", color=C["white"], data=ser(dn, 1), zero=True)]),
-                        dict(height=80, series=[dict(type="line", name="Real share of move %", color="#4A90D9",
+                        dict(height=80, series=[dict(type="line", name="Real share of move %", color="#5B9DFF",
                                                      data=ser(sh, 0), levels=[dict(price=50, color=C["gray"])])])])
     rows = [dict(name="Level", cells=[dict(text=f"{n.iloc[-1]:.2f}%"), dict(text=f"{r.iloc[-1]:.2f}%"),
                                       dict(text=f"{(n - r).iloc[-1]:.2f}%"), dict(text="", dim=True)])]
@@ -1540,8 +1540,8 @@ def rate_decomp_blocks(df, t=10, win=63):
         a, b_ = (n.iloc[-1] - n.iloc[-1 - w]) * 100, (r.iloc[-1] - r.iloc[-1 - w]) * 100
         c_ = a - b_
         s = abs(b_) / (abs(b_) + abs(c_)) * 100 if abs(b_) + abs(c_) > 0 else np.nan
-        rows.append(dict(name=f"Δ {w}d (bp)", cells=[dict(text=f"{a:+.1f}"), dict(text=f"{b_:+.1f}", color="#4A90D9"),
-                                                     dict(text=f"{c_:+.1f}", color="#C77A2E"),
+        rows.append(dict(name=f"Δ {w}d (bp)", cells=[dict(text=f"{a:+.1f}"), dict(text=f"{b_:+.1f}", color="#5B9DFF"),
+                                                     dict(text=f"{c_:+.1f}", color="#C98A4B"),
                                                      dict(text="—" if np.isnan(s) else ("REAL " if s >= 50 else "INF ") +
                                                           f"{max(s, 100 - s):.0f}%")]))
     tbl = dict(type="table", id=f"ratedecomp{t}-t", title=f"{t}Y decomposition · every window", rows=rows,
@@ -1577,11 +1577,11 @@ def fx_breadth_blocks(R, base="USD", horizon=21, trend_win=63):
     n_now, s_now = int(net.iloc[-1]), float(share.iloc[-1])
     ext, half = abs(n_now) >= 5, s_now >= 50
     verdict = "BASE-DRIVEN" if ext and half else "BASE + STRESS" if ext else "OTHERS MOVING" if not half else "QUIET / MIXED"
-    vcol = {"BASE-DRIVEN": "#00e676", "BASE + STRESS": "#ff1744", "OTHERS MOVING": "#ff9100", "QUIET / MIXED": "#b0bec5"}[verdict]
+    vcol = {"BASE-DRIVEN": "#3DDC84", "BASE + STRESS": "#FF5A5F", "OTHERS MOVING": "#FF9F4A", "QUIET / MIXED": "#b0bec5"}[verdict]
     vcode = pd.Series(np.select([(net.abs() >= 5) & (share >= 50), net.abs() >= 5, share < 50], [0, 1, 2], 3),
                       index=net.index).where(net.notna() & share.notna())
     vtxt = ["BASE-DRIVEN", "BASE + STRESS", "OTHERS MOVING", "QUIET / MIXED"]
-    vcols = ["#00e676", "#ff1744", "#ff9100", "#b0bec5"]
+    vcols = ["#3DDC84", "#FF5A5F", "#FF9F4A", "#b0bec5"]
     chart = dict(type="chart", id="fx-breadth", title=f"FX Breadth · {base} vs the six majors", window=365, wide=True,
                  source="Yahoo Finance (EURUSD, GBPUSD, AUDUSD, USDJPY, USDCHF, USDCAD; crosses derived) · port of "
                         f"your Pine 'FX Breadth' · {horizon}-bar moves, {trend_win}-bar trend",
@@ -1594,16 +1594,16 @@ def fx_breadth_blocks(R, base="USD", horizon=21, trend_win=63):
                  panes=[dict(height=34, title="Verdict", series=[dict(type="band", data=cat(vcode), colors=vcols,
                                                                       labels=vtxt)]),
                         dict(height=120, title="Breadth (net count)", series=[
-                            dict(type="area", name="Net count", color="#40c4ff", data=ser(net, 0), zero=True,
+                            dict(type="area", name="Net count", color="#6FB8FF", data=ser(net, 0), zero=True,
                                  levels=[dict(price=5, color=C["green"]), dict(price=-5, color=C["red"])])]),
                         dict(height=120, title="Share of movement", series=[
-                            dict(type="area", name=f"{base} share %", color="#40c4ff", data=ser(share, 1),
+                            dict(type="area", name=f"{base} share %", color="#6FB8FF", data=ser(share, 1),
                                  levels=[dict(price=50, color=C["gray"])]),
                             dict(type="line", name=f"Trend ({trend_win}d) %", color=C["white"], data=ser(trend, 1), width=1.4,
                                  dash=True)]),
                         dict(height=100, title="Cumulative A/D · size", series=[
                             dict(type="line", name="Cumulative advance/decline", color=C["white"], data=ser(cumad, 0)),
-                            dict(type="line", name="Size (rms %)", color="#ffea00", data=ser(rms, 2), scale="left")])])
+                            dict(type="line", name="Size (rms %)", color="#F2CF5B", data=ser(rms, 2), scale="left")])])
     strength = {c: sum((lp(c, o) - lp(c, o).shift(horizon)) for o in FX_CCYS) / 7 for c in FX_CCYS}
     sb = float(strength[base].iloc[-1])
     rows = []
@@ -1643,7 +1643,7 @@ FACTOR_STOCKS = [  # (ticker, name, group, sector ETF, sub-industry ETF) — the
     ("VST", "Vistra", "Power", "XLU", "URA"), ("GEV", "GE Vernova", "Power", "XLI", "ICLN"),
     ("SPCX", "SpaceX", "Space", "XLI", "ITA")]
 FACTOR_EXTRA_YF = sorted({t for t, *_ in FACTOR_STOCKS} | {x for *_, s1, s2 in FACTOR_STOCKS for x in (s1, s2)} | {"SPY"})
-MFRA_COL = {"Market": "#00F0FF", "Sector": "#FF9100", "Sub-sector": "#39FF14", "Idiosyncratic": "#FF00FF"}
+MFRA_COL = {"Market": "#5FD3E8", "Sector": "#FF9F4A", "Sub-sector": "#3DDC84", "Idiosyncratic": "#E879F9"}
 
 
 def mfra(R, stock, sector, sub, market="SPY", N=21):
@@ -1690,7 +1690,7 @@ def mfra_option(R, stock, name, sector, sub, market="SPY", N=21, roll=5, start="
                         dict(height=110, title="Rolling betas", series=[
                             dict(type="line", name=f"β {k.lower()}", color=MFRA_COL[k], data=ser(betas[k], 2, start),
                                  width=1.4) for k in betas.columns]),
-                        dict(height=60, series=[dict(type="line", name="R²", color="#00B0FF", data=ser(r2, 2, start),
+                        dict(height=60, series=[dict(type="line", name="R²", color="#6FB8FF", data=ser(r2, 2, start),
                                                      width=1.2)])])
 
     def row(k):
@@ -1723,8 +1723,8 @@ def sec_factors(R):
     sw = dict(type="switch", id="factor-switch", label="Stock", options=opts,
               note="Each stock is measured against the S&P 500 (SPY), its sector ETF and a sub-industry ETF "
                    "(software IGV, internet FDN, semiconductors SMH, clean energy ICLN, nuclear URA, aerospace ITA).")
-    gcol = {"Hyperscalers": "#00F0FF", "AI chips": "#76b900", "Memory": "#ffab40", "Chip equipment (SPE)": "#39FF14",
-            "Networking & optics": "#22d3ee", "Data-centre hardware": "#b18cff", "Power": "#ffea00", "Space": "#f472b6"}
+    gcol = {"Hyperscalers": "#5FD3E8", "AI chips": "#76b900", "Memory": "#FFB86B", "Chip equipment (SPE)": "#3DDC84",
+            "Networking & optics": "#5FD3E8", "Data-centre hardware": "#B79CFF", "Power": "#F2CF5B", "Space": "#FF7EB6"}
     rows = [dict(name=f"{sm['name']} ({sm['stock']}) · {g}", short=sm["stock"], color=gcol.get(g, C["white"]),
                  cells=[dict(text=f"{sm['tot21']:+.1f}", color=C["green"] if sm["tot21"] >= 0 else C["red"]),
                         dict(text=f"{sm['idio21']:+.1f}", color=C["green"] if sm["idio21"] >= 0 else C["red"]),
@@ -1778,7 +1778,7 @@ def yoy_by_date(s):
     return pd.Series((s.values / base.values - 1) * 100, index=s.index)
 
 
-def yesno(ok, txt="", yes_bg="#2BFF5E", no_bg="#FF3B4E", mid=None):
+def yesno(ok, txt="", yes_bg="#3DDC84", no_bg="#FF5A5F", mid=None):
     bg = mid if mid else (yes_bg if ok else no_bg)
     return dict(text=(txt + "  " if txt else "") + ("YES" if ok else "NO"), bg=bg, color="#000")
 
@@ -1807,20 +1807,20 @@ def sec_cfmodels(R):
                        source="FRED (DFF, CPILFESL, GDP) · monthly averages",
                        current=dict(name=f"Cyclical {cyc:+.2f} · Structural {stru:+.2f} · "
                                          f"{'TIGHT on inflation & LOOSE on growth' if tight and loose else 'not both'}",
-                                    color="#FFE81A" if tight and loose else C["gray"]),
+                                    color="#F2CF5B" if tight and loose else C["gray"]),
                        info="Cyclical = fed funds minus core CPI (year on year): positive means policy is tight against "
                             "inflation. Structural = fed funds minus nominal GDP growth (year on year): negative means "
                             "money costs less than the economy grows, i.e. loose. Yellow = both at once (cyclical ≥ +1, "
                             f"structural ≤ −1.5). That pairing has shown up in {nq} quarters since 1990; it tends to "
                             "concentrate credit stress in specific places rather than spread it.",
                        panes=[dict(height=34, title="Both conditions", series=[
-                                  dict(type="band", data=cat(both, start), colors=["#1a1f26", "#FFE81A"],
+                                  dict(type="band", data=cat(both, start), colors=["#1a1f26", "#F2CF5B"],
                                        labels=["Not both", "Tight on inflation & loose on growth"])]),
                               dict(height=230, series=[
-                                  dict(type="line", name="Cyclical: policy − core CPI", color="#3D8BFF",
-                                       data=ser(cyc_m, 2, start), zero=True, levels=[dict(price=1.0, color="#3D8BFF")]),
-                                  dict(type="line", name="Structural: policy − nominal GDP", color="#FF3DCB",
-                                       data=ser(str_m, 2, start), levels=[dict(price=-1.5, color="#FF3DCB")])])]))
+                                  dict(type="line", name="Cyclical: policy − core CPI", color="#5B9DFF",
+                                       data=ser(cyc_m, 2, start), zero=True, levels=[dict(price=1.0, color="#5B9DFF")]),
+                                  dict(type="line", name="Structural: policy − nominal GDP", color="#E879F9",
+                                       data=ser(str_m, 2, start), levels=[dict(price=-1.5, color="#E879F9")])])]))
     blocks.append(dict(type="table", id="cf-fed-t", title="Fed stance · today", head=["", "Today"], rows=[
         dict(name="Policy rate (effective fed funds)", cells=[dict(text=f"{p_now:.2f}")]),
         dict(name="Core CPI, year on year", cells=[dict(text=f"{c_now:.2f}")]),
@@ -1840,7 +1840,7 @@ def sec_cfmodels(R):
     dreg = pd.Series(np.select([davg >= 75, davg <= 25], [2, 0], 1), index=davg.index)
     d_now = float(davg.iloc[-1])
     dtxt = ["Broad tightening", "Mixed", "Broad widening"]
-    dcol = ["#2BFF5E", C["gray"], "#FF3B4E"]
+    dcol = ["#3DDC84", C["gray"], "#FF5A5F"]
     blocks.append(dict(type="chart", id="cf-credit", title="Credit stress · how far has it spread?",
                        window=365 * 2, wide=True,
                        source="FRED · ICE BofA option-adjusted spreads by rating (AAA…CCC, HY index) · windows 5/20/60/120 "
@@ -1855,22 +1855,22 @@ def sec_cfmodels(R):
                        panes=[dict(height=34, title="Regime", series=[
                                   dict(type="band", data=cat(dreg), colors=dcol, labels=dtxt)]),
                               dict(height=170, series=[
-                                  dict(type="area", name="Diffusion (avg of windows, %)", color="#FF8A1F",
-                                       data=ser(davg, 1), levels=[dict(price=75, color="#FF3B4E"),
-                                                                  dict(price=25, color="#2BFF5E")])]),
+                                  dict(type="area", name="Diffusion (avg of windows, %)", color="#FF9F4A",
+                                       data=ser(davg, 1), levels=[dict(price=75, color="#FF5A5F"),
+                                                                  dict(price=25, color="#3DDC84")])]),
                               dict(height=150, series=[
                                   dict(type="line", name="High yield spread (bp)", color=C["white"], data=ser(hy, 0)),
-                                  dict(type="line", name="CCC − BB (bp)", color="#FF3B4E", data=ser(cccbb, 0),
+                                  dict(type="line", name="CCC − BB (bp)", color="#FF5A5F", data=ser(cccbb, 0),
                                        scale="left")])]))
     rows = []
     for n in wins:
         kn = int(k[n].dropna().iloc[-1])
         rows.append(dict(name=f"Are all 7 tiers wider than {n} days ago?",
                          cells=[dict(text=f"{kn} of 7  " + ("YES" if kn == 7 else "NO"), color="#000",
-                                     bg="#FF3B4E" if kn == 7 else "#2BFF5E" if kn == 0 else "#FFE81A")]))
+                                     bg="#FF5A5F" if kn == 7 else "#3DDC84" if kn == 0 else "#F2CF5B")]))
     rows += [dict(name="Is the widening broad (average at or above 75)?",
                   cells=[dict(text=f"{d_now:.0f}%  " + ("YES" if d_now >= 75 else "NO"), color="#000",
-                              bg="#FF3B4E" if d_now >= 75 else "#2BFF5E")]),
+                              bg="#FF5A5F" if d_now >= 75 else "#3DDC84")]),
              dict(name="High yield spread", cells=[dict(text=f"{hy.iloc[-1]:.0f} bp")]),
              dict(name="CCC minus BB", cells=[dict(text=f"{cccbb.iloc[-1]:.0f} bp")])]
     tiers = [dict(text=f"{t} {sp[t].iloc[-1] * 100:.0f}", dim=True) for t in CREDIT_TIERS]
@@ -1891,7 +1891,7 @@ def sec_cfmodels(R):
     reg3 = pd.Series(np.select([avgc <= 0.25, (avgc >= 0.45) & (idxret < 0), avgc >= 0.45], [0, 1, 2], 3),
                      index=avgc.index).where(idxret.notna())
     r3txt = ["ROTATION", "RISK-OFF", "MELT-UP", "IN BETWEEN"]
-    r3col = ["#2BFF5E", "#FF3B4E", "#3D8BFF", "#FFE81A"]
+    r3col = ["#3DDC84", "#FF5A5F", "#5B9DFF", "#F2CF5B"]
     a_now, r_now, i_now = float(avgc.iloc[-1]), int(reg3.dropna().iloc[-1]), float(idxret.dropna().iloc[-1])
     a_prev = float(avgc.iloc[-1 - L])
     blocks.append(dict(type="chart", id="cf-rotation", title="Sector rotation vs risk-off",
@@ -1907,17 +1907,17 @@ def sec_cfmodels(R):
                        panes=[dict(height=34, title="Regime", series=[
                                   dict(type="band", data=cat(reg3), colors=r3col, labels=r3txt)]),
                               dict(height=210, series=[
-                                  dict(type="line", name="Avg pairwise sector correlation", color="#FFE81A",
-                                       data=ser(avgc, 3), levels=[dict(price=0.25, color="#2BFF5E"),
-                                                                  dict(price=0.45, color="#FF3B4E")]),
+                                  dict(type="line", name="Avg pairwise sector correlation", color="#F2CF5B",
+                                       data=ser(avgc, 3), levels=[dict(price=0.25, color="#3DDC84"),
+                                                                  dict(price=0.45, color="#FF5A5F")]),
                                   dict(type="line", name="S&P 500 20d return %", color=C["gray"], data=ser(idxret, 2),
                                        scale="left", width=1)])]))
     blocks.append(dict(type="table", id="cf-rotation-t", title="Sector rotation · today", head=["", "Today"], rows=[
         dict(name=f"Sector correlation, {L} days", cells=[dict(text=f"{a_now:.2f}")]),
-        dict(name="Are sectors moving against each other?", cells=[yesno(a_now <= 0.25, "", "#2BFF5E", "#FFE81A")]),
-        dict(name="Are sectors moving together?", cells=[yesno(a_now >= 0.45, "", "#FF8A1F", "#FFE81A")]),
-        dict(name=f"Is correlation higher than {L} days ago?", cells=[yesno(a_now > a_prev, f"{a_prev:.2f}", "#FF8A1F", "#2BFF5E")]),
-        dict(name=f"Is the index lower than {L} days ago?", cells=[yesno(i_now < 0, f"{i_now:+.1f}%", "#FF3B4E", "#2BFF5E")]),
+        dict(name="Are sectors moving against each other?", cells=[yesno(a_now <= 0.25, "", "#3DDC84", "#F2CF5B")]),
+        dict(name="Are sectors moving together?", cells=[yesno(a_now >= 0.45, "", "#FF9F4A", "#F2CF5B")]),
+        dict(name=f"Is correlation higher than {L} days ago?", cells=[yesno(a_now > a_prev, f"{a_prev:.2f}", "#FF9F4A", "#3DDC84")]),
+        dict(name=f"Is the index lower than {L} days ago?", cells=[yesno(i_now < 0, f"{i_now:+.1f}%", "#FF5A5F", "#3DDC84")]),
         dict(name="Regime", cells=[dict(text=r3txt[r_now], bg=r3col[r_now], color="#000")])],
         source="Sector prices are not dividend-adjusted here, so payout days add a little noise"))
 
@@ -2186,20 +2186,20 @@ def block_states():
                                              "Growth up, rates up: risk-on",
                                              "Flight to quality: bonds hedge stocks",
                                              "Rates or inflation shock: bonds fail to hedge"]),
-        "cf-fed": _st(["Tight on inflation & loose on growth", "Not both"], ["#FFE81A", "#1a1f26"],
+        "cf-fed": _st(["Tight on inflation & loose on growth", "Not both"], ["#F2CF5B", "#1a1f26"],
                       ["Rare mix (1994, 2005–06, now): stress concentrates in weak balance sheets, the broad economy holds up",
                        "Policy is either clearly tight or clearly loose against both yardsticks"]),
-        "cf-credit": _st(["Broad widening (≥ 75%)", "Mixed", "Broad tightening (≤ 25%)"], ["#FF3B4E", C["gray"], "#2BFF5E"],
+        "cf-credit": _st(["Broad widening (≥ 75%)", "Mixed", "Broad tightening (≤ 25%)"], ["#FF5A5F", C["gray"], "#3DDC84"],
                          ["Stress spreading across ratings — contagion risk",
                           "Some tiers wider, some tighter — stress is isolated",
                           "Credit improving across the board — supportive for risk"]),
-        "cf-rotation": _st(["ROTATION", "RISK-OFF", "MELT-UP", "IN BETWEEN"], ["#2BFF5E", "#FF3B4E", "#3D8BFF", "#FFE81A"],
+        "cf-rotation": _st(["ROTATION", "RISK-OFF", "MELT-UP", "IN BETWEEN"], ["#3DDC84", "#FF5A5F", "#5B9DFF", "#F2CF5B"],
                            ["Sectors move independently: money changes seats, index can stay calm",
                             "Everything sells together: macro de-risking",
                             "Everything rallies together: momentum / liquidity chase",
                             "No clear regime"]),
         "fx-breadth": _st(["BASE-DRIVEN", "BASE + STRESS", "OTHERS MOVING", "QUIET / MIXED"],
-                          ["#00e676", "#ff1744", "#ff9100", "#b0bec5"],
+                          ["#3DDC84", "#FF5A5F", "#FF9F4A", "#b0bec5"],
                           ["A genuine dollar trend: it beats (or loses to) almost every currency",
                            "Dollar move is broad, but other currencies are also swinging hard — stressed FX",
                            "The other currencies, not the dollar, are driving moves",
@@ -2215,7 +2215,7 @@ def block_states():
         "storm-cso": _st(["Bonds beating both", "Mixed", "Bonds lagging both"], [C["green"], STORM_GRAY, C["red"]],
                          ["Defensive tone: bonds outperforming stocks and oil",
                           "No clear leadership", "Risk-on or inflation tone: stocks and/or oil ahead of bonds"]),
-        "storm-pema": _st(["GREEN", "RED"], ["#00e676", "#ff1744"],
+        "storm-pema": _st(["GREEN", "RED"], ["#3DDC84", "#FF5A5F"],
                           ["Price stretched above its 20-day trend more than usual: uptrend in force",
                            "Price below its trend more than usual: downtrend in force"]),
     }

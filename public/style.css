@@ -266,7 +266,7 @@ table.gt { border-collapse: separate; border-spacing: 3px; }
 @media (max-width: 640px) { .states { grid-template-columns: 1fr; font-size: 11.5px; } }
 /* minimal last-refresh tag in the tab bar */
 .tabs-upd { align-self: center; display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; font-size: 10.5px; letter-spacing: .08em; color: #6b7684; white-space: nowrap; }
-.tabs-upd i { width: 6px; height: 6px; border-radius: 50%; background: #2ecc71; box-shadow: 0 0 6px #2ecc71; }
+.tabs-upd i { width: 6px; height: 6px; border-radius: 50%; background: #3DDC84; box-shadow: 0 0 6px #3DDC84; }
 
 /* point-form brief: Indicator · Now · Why it matters · Outcomes */
 .brief { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 2px 0 10px; padding: 8px 11px;

@@ -330,12 +330,12 @@
         const cx = L + (i + 0.5) * bw, x = cx - w / 2;
         const p = before[i], v = b.now[i];
         const anc = i === n - 1 && bw < 5 * CH ? "end" : "middle", tx = anc === "end" ? cx + w / 2 + 2 : cx;
-        if (p != null) svg.append(svgEl("rect", { x: x - 2, y: y(p), width: w + 4, height: H - B - y(p), fill: "#4c9aff", opacity: 0.18, rx: 2 }));
+        if (p != null) svg.append(svgEl("rect", { x: x - 2, y: y(p), width: w + 4, height: H - B - y(p), fill: "#5B9DFF", opacity: 0.18, rx: 2 }));
         if (v != null) {
-          svg.append(svgEl("rect", { x, y: y(v), width: w, height: H - B - y(v), fill: "#4c9aff", opacity: 0.85, rx: 2 }));
+          svg.append(svgEl("rect", { x, y: y(v), width: w, height: H - B - y(v), fill: "#5B9DFF", opacity: 0.85, rx: 2 }));
           if (i % vstep === 0 || i === n - 1) {
             svg.append(svgEl("text", { x: tx, y: y(Math.max(v, p ?? v)) - (p != null ? 18 : 5), "text-anchor": anc, style: "fill:#e6edf3;font-size:10.5px" }, v.toFixed(2)));
-            if (p != null) { const d = Math.round((v - p) * 100); svg.append(svgEl("text", { x: tx, y: y(Math.max(v, p)) - 4, "text-anchor": anc, style: `font-size:10px;fill:${d > 0 ? "#ff5c5c" : d < 0 ? "#2ecc71" : "#8b98a8"}` }, (d > 0 ? "+" : "") + d + "bp")); }
+            if (p != null) { const d = Math.round((v - p) * 100); svg.append(svgEl("text", { x: tx, y: y(Math.max(v, p)) - 4, "text-anchor": anc, style: `font-size:10px;fill:${d > 0 ? "#FF5A5F" : d < 0 ? "#3DDC84" : "#8b98a8"}` }, (d > 0 ? "+" : "") + d + "bp")); }
           }
         }
         if (i % step === 0) {
@@ -386,8 +386,8 @@
     const holder = el("div", { class: "svgfit" });
     const c = card(b, toggles(Object.keys(b.windows), win, (k) => { win = k; redraw(); }));
     const lg = el("div", { class: "legend" },
-      el("span", { class: "it" }, el("span", { class: "sw box", style: "--c:#4c9aff" }), "Δ real"),
-      el("span", { class: "it" }, el("span", { class: "sw box", style: "--c:#ff9f43" }), "Δ breakeven"),
+      el("span", { class: "it" }, el("span", { class: "sw box", style: "--c:#5B9DFF" }), "Δ real"),
+      el("span", { class: "it" }, el("span", { class: "sw box", style: "--c:#FF9F4A" }), "Δ breakeven"),
       el("span", { class: "it" }, el("span", { class: "sw box", style: "--c:#e6edf3;border-radius:50%" }), "Δ nominal"));
     c.append(lg, holder, source(b));
     const redraw = fitDraw(holder, (W) => {
@@ -405,7 +405,7 @@
       b.categories.forEach((cat, i) => {
         const cx = L + (i + 0.5) * bw, x = cx - w / 2;
         let up = 0, dn = 0;
-        [[d.real[i], "#4c9aff"], [d.be[i], "#ff9f43"]].forEach(([v, col]) => {
+        [[d.real[i], "#5B9DFF"], [d.be[i], "#FF9F4A"]].forEach(([v, col]) => {
           if (v >= 0) { svg.append(svgEl("rect", { x, y: y(up + v), width: w, height: Math.max(0.5, y(up) - y(up + v)), fill: col, rx: 1.5 })); up += v; }
           else { svg.append(svgEl("rect", { x, y: y(dn), width: w, height: Math.max(0.5, y(dn + v) - y(dn)), fill: col, rx: 1.5 })); dn += v; }
         });
@@ -551,10 +551,10 @@
       `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${col}" opacity="0.07"/>` +
       `<text x="${lx}" y="${ly}" text-anchor="${anchor}" style="font:700 ${MOBILE ? 9 : 11}px var(--mono);letter-spacing:.14em;fill:${col}">${label}</text>`;
     let svg = `<svg viewBox="0 0 ${W} ${H}" class="rrg" role="img" aria-label="${b.title}">`;
-    svg += quad(cx, P, W - P - cx, cy - P, "#2ecc71", "LEADING", W - P - 6, P + 16, "end");
-    svg += quad(cx, cy, W - P - cx, H - P - cy, "#f5c542", "WEAKENING", W - P - 6, H - P - 8, "end");
-    svg += quad(P, cy, cx - P, H - P - cy, "#ff5c5c", "LAGGING", P + 6, H - P - 8, "start");
-    svg += quad(P, P, cx - P, cy - P, "#4c9aff", "IMPROVING", P + 6, P + 16, "start");
+    svg += quad(cx, P, W - P - cx, cy - P, "#3DDC84", "LEADING", W - P - 6, P + 16, "end");
+    svg += quad(cx, cy, W - P - cx, H - P - cy, "#F2CF5B", "WEAKENING", W - P - 6, H - P - 8, "end");
+    svg += quad(P, cy, cx - P, H - P - cy, "#FF5A5F", "LAGGING", P + 6, H - P - 8, "start");
+    svg += quad(P, P, cx - P, cy - P, "#5B9DFF", "IMPROVING", P + 6, P + 16, "start");
     svg += `<line x1="${P}" x2="${W - P}" y1="${cy}" y2="${cy}" stroke="#2a313a"/><line x1="${cx}" x2="${cx}" y1="${P}" y2="${H - P}" stroke="#2a313a"/>`;
     svg += `<text x="${W - P}" y="${cy - 6}" text-anchor="end" style="font:10px var(--mono);fill:#5c6878">RS RATIO →</text>`;
     svg += `<text x="${cx + 6}" y="${P - 8}" style="font:10px var(--mono);fill:#5c6878">RS MOMENTUM ↑</text>`;
@@ -596,8 +596,8 @@
     c.append(el("div", { class: "ranks" }, ...b.items.map((x) => {
       const w = (Math.abs(x.value) / max) * 50;
       return el("div", { class: "rk" }, el("span", { class: "nm" }, x.name),
-        el("div", { class: "track" }, el("div", { class: "bar", style: `background:${x.value >= 0 ? "#2ecc71" : "#ff5c5c"};left:${x.value >= 0 ? 50 : 50 - w}%;width:${w}%` }), el("i", {})),
-        el("b", { style: `color:${x.value >= 0 ? "#2ecc71" : "#ff5c5c"}` }, sgn(x.value, 2)));
+        el("div", { class: "track" }, el("div", { class: "bar", style: `background:${x.value >= 0 ? "#3DDC84" : "#FF5A5F"};left:${x.value >= 0 ? 50 : 50 - w}%;width:${w}%` }), el("i", {})),
+        el("b", { style: `color:${x.value >= 0 ? "#3DDC84" : "#FF5A5F"}` }, sgn(x.value, 2)));
     })));
     c.append(source(b));
     return c;

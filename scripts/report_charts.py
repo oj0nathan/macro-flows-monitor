@@ -13,7 +13,7 @@ FRED_LONG = ["UNRATE", "ICSA", "PAYEMS", "PCE", "PCEC96", "MTSDS133FMS", "DFEDTA
 YAHOO = ["BTC-USD"]
 
 RED, GREEN, GRAY, BLUE, ORANGE, YELLOW, PURPLE, WHITE, PINK, CYAN = (
-    "#ff5c5c", "#2ecc71", "#6b7785", "#4c9aff", "#ff9f43", "#f5c542", "#b18cff", "#e6edf3", "#f472b6", "#22d3ee")
+    "#FF5A5F", "#3DDC84", "#6b7785", "#5B9DFF", "#FF9F4A", "#F2CF5B", "#B79CFF", "#e6edf3", "#FF7EB6", "#5FD3E8")
 
 
 def boc(start="2013-01-01"):
