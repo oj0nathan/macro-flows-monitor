@@ -440,12 +440,9 @@ def sec_rates_regime(R):
         down_color=C["green"], level_fmt="%", iv_label="MOVE",
         cftc_label="Leveraged funds net 10Y futures (z)",
         sources="FRED (DGS10) · Yahoo Finance (^MOVE) · CFTC Traders in Financial Futures")
-    proxy = dict(type="note", text="Free-data build: volatility uses the ICE BofA MOVE index (implied Treasury vol) "
-                                   "and positioning uses the implied-minus-realized premium plus CFTC leveraged-fund "
-                                   "positioning, in place of single-tenor options skew and dealer hedging flows.")
     return dict(id="rates-regime", num="01", title="US 10Y · interest-rate regime",
                 intro="Volatility, positioning pressure and direction around the 10-year: the three angles for "
-                      "managing rate risk.", blocks=[dials, chart, proxy]), m
+                      "managing rate risk.", blocks=[dials, chart]), m
 
 
 def load_fomc():
@@ -1123,8 +1120,6 @@ def sec_equities(R, curve_codes):
                  info="Each sector's 21-day return scaled by its own volatility, compared with the index on the same "
                       "basis. Positive bars are sectors beating the index per unit of risk.")
 
-    note = dict(type="note", text="Not included from the original pack: SPX earnings vs valuation — it needs forward "
-                                  "EPS estimates, which have no free daily source. Sector weights are approximate.")
     gy = {"US10Y": R["fred:DGS10"], "DE10Y": R["bbk:10"], "JP10Y": R["jgb"]["10Y"], "GB10Y": R["boe"]["IUDMNZC"]}
     attr, attr_t = attr_section_block(
         "eq-attr", f"{spx_name} · global rates attribution (OLS/PCA)", es, gy, NEON[:4], n_pc=4,
@@ -1156,7 +1151,7 @@ def sec_equities(R, curve_codes):
     sec = dict(id="equities", num="06", title="Equities",
                intro="Drilling into the equity leg of the cross-asset regime: what is driving the S&P, how it trades "
                      "against bonds, which sectors are carrying it, and where leadership is rotating.",
-               blocks=[attr, attr_t, sbmap, sect, bd, rrg, csm_chart, ranks, note])
+               blocks=[attr, attr_t, sbmap, sect, bd, rrg, csm_chart, ranks])
     return sec, dict(spx=sb.es, quad=q, ret20=float((es.iloc[-1] / es.iloc[-21] - 1) * 100))
 
 
