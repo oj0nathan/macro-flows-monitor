@@ -604,8 +604,10 @@
   }
 
   // ---------------------------------------------------------------- page
-  const ACCENT = { storm: "#bf00ff", factors: "#00F0FF", "rates-regime": "#3b8cff", policy: "#ff8a1f", decomp: "#1fd1ff", curve: "#ffc93c",
-    cross: "#b07cff", gold: "#e8c547", fx: "#ff4d7a", equities: "#2ee6a6" };
+  // JohoBlogs palette: champagne brand on pure black, one high-contrast hue per section
+  const BRAND = "#E9D7A5";
+  const ACCENT = { "rates-regime": "#F2E6C9", policy: "#FF7F50", decomp: "#62D2E8", curve: "#C6E26B", cross: "#C9A0FF",
+    equities: "#4EE6A0", gold: "#FFB547", fx: "#FF6B9A", storm: "#8FA8FF", factors: "#E879F9" };
   function tableBlock(b) {
     const c = card(b);
     const hide = new Set(MOBILE ? b.mhide || [] : []);  // cell columns dropped on phones
@@ -666,7 +668,7 @@
 
     const updTag = el("span", { class: "tabs-upd", title: status.title }, el("i", {}), `Updated ${ago(upd)}`);
     for (const s of data.sections) {
-      const acc = ACCENT[s.id] || "#3b8cff";
+      const acc = ACCENT[s.id] || BRAND;
       tabs.append(el("a", { href: "#" + s.id, style: `--c:${acc}` }, el("span", { class: "n" }, s.num), s.tab || s.title));
       const sec = el("section", { class: "section", id: s.id, style: `--sec:${acc}` },
         el("div", { class: "kicker" }, `Section ${s.num}`),
@@ -691,6 +693,7 @@
   }
 
   const PACK_URL = "https://github.com/oj0nathan/macro-flows-monitor/releases/download/pack/JohoBlogs_Intelligence_Pack.pdf";
+  const INSPIRED = "Some approaches are inspired by research from Capital Flows Research. JohoBlogs is independent and is not affiliated with or endorsed by Capital Flows Research.";
   const DISCLAIMER = [
     "This material is published by JohoBlogs for general information and education only. It is not investment, financial, legal or tax advice, and it is not a recommendation, solicitation or offer to buy or sell any security, currency, commodity, derivative or other instrument.",
     "Nothing here takes into account your objectives, financial situation or needs. Markets carry risk, including the loss of capital. Past performance, and the past behaviour of any model shown, is not a reliable indicator of future results.",
@@ -728,7 +731,7 @@
     }
     const first = {};
     pages.forEach((pg, i) => { pg.n = i + 3; if (!(pg.sec.id in first)) first[pg.sec.id] = pg.n; });
-    const accent = (s) => ACCENT[s.id] || "#3b8cff";
+    const accent = (s) => ACCENT[s.id] || BRAND;
     const yr = upd.getFullYear();
     const foot = (n) => el("div", { class: "pg-foot" }, el("span", {}, `© ${yr} JohoBlogs · Macro Intelligence Pack`, el("br"), "For information only · not investment advice"),
       el("span", {}, `${longDate} · page ${n}`, el("br"), `data to ${dataTo}`));
@@ -789,6 +792,7 @@
       el("div", { class: "pg-body" }, el("div", { class: "pg-in" },
         ...DISCLAIMER.map((t) => el("p", {}, t)),
         el("p", { class: "src-note" }, "Data: FRED (Federal Reserve Bank of St. Louis), U.S. Treasury, Yahoo Finance, CFTC Commitments of Traders, Bank of England, Deutsche Bundesbank, Japan Ministry of Finance, Bank of Canada. Charts drawn with TradingView Lightweight Charts™."),
+        el("p", { class: "src-note" }, INSPIRED),
         el("p", { class: "copy" }, `© ${yr} JohoBlogs. All rights reserved. No part of this pack may be reproduced or redistributed without permission.`))),
       foot(lastN)));
     // pages whose content is taller than the page are scaled down to fit (charts then fill the space left)
