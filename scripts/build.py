@@ -2523,7 +2523,7 @@ def main():
     now = dt.datetime.now(dt.timezone.utc)
     data_to = last_date(R["fred:DGS10"]) if "fred:DGS10" in R else old.get("data_to")
     try:
-        memo = MEMO.build(R, sections, data_to)
+        memo = MEMO.build(R, sections, data_to, old.get("memo"))
     except Exception:  # noqa: BLE001
         traceback.print_exc()
         memo = old.get("memo")

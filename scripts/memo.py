@@ -93,7 +93,7 @@ def _days(d):
 
 
 # ----------------------------------------------------------------------------- memo
-def build(R, sections, data_to):
+def build(R, sections, data_to, prev=None):
     B = _blocks(sections)
     S = {k: _clean(R.get(k)) for k in (
         "fred:DGS2", "fred:DGS10", "fred:DGS30", "fred:DFII10", "fred:DFEDTARU", "fred:DFEDTARL",
@@ -409,5 +409,170 @@ def build(R, sections, data_to):
     headline = (", ".join(parts[:-1]) + " and " + parts[-1]) if len(parts) > 1 else (parts[0] if parts else "Macro update")
     headline = headline[0].upper() + headline[1:]
 
+    views = _positioning(B, S, fed, cred, brd, fxb, d_dir, g_dir, c210, c530, prev, data_to)
     return dict(headline=headline, data_to=data_to, bottom_line=bl, table=table, themes=themes,
-                changed=changed, watch=watch[:6])
+                changed=changed, watch=watch[:6], views=views)
+
+
+# ----------------------------------------------------------------------------- positioning view
+def _trend(B, key):
+    """Trend board row -> (state +1/-1, run days, flip level text, distance %)."""
+    for r in (B.get("storm-pema") or {}).get("rows", []):
+        if r["name"].split(" (")[0] == key or key in r["name"]:
+            c = [x.get("text", "") for x in r["cells"]]
+            try:
+                lvl = c[4].split(" @ ")[1].split(" (")[0]
+                dist = abs(float(c[4].split("(")[1].split("%")[0]))
+            except (IndexError, ValueError):
+                lvl, dist = None, None
+            return (1 if c[0] == "GREEN" else -1), c[2], lvl, dist
+    return None
+
+
+def _positioning(B, S, fed, cred, brd, fxb, d_dir, g_dir, c210, c530, prev, data_to):
+    """Each asset: a handful of signals scored +1 / -1, summed into Overweight / Neutral / Underweight.
+    Horizon is the next few weeks; every signal is one the dashboard shows."""
+    y10, r10, spx, vix, dxy, hy = (S["fred:DGS10"], S["fred:DFII10"], S["yf:^GSPC"], S["yf:^VIX"],
+                                   S["yf:DX-Y.NYB"], S["fred:BAMLH0A0HYM2"])
+    rows = []
+
+    def add(asset, sigs, trig, ref, labels=("Overweight", "Neutral", "Underweight")):
+        sigs = [x for x in sigs if x and x[0]]
+        score = sum(v for v, _ in sigs)
+        n = max(len(sigs), 1)
+        view = labels[0] if score >= 2 else labels[2] if score <= -2 else labels[1]
+        side = 1 if view == labels[0] else -1 if view == labels[2] else 0
+        if side:
+            why = [t for v, t in sigs if v == side][:3]
+        else:
+            pos, neg = [t for v, t in sigs if v > 0][:2], [t for v, t in sigs if v < 0][:2]
+            why = ([("for: " + ", ".join(pos))] if pos else []) + ([("against: " + ", ".join(neg))] if neg else [])
+        rows.append(dict(asset=asset, view=view, side=side, score=score, n=n,
+                         why="; ".join(why) if why else "signals mixed", trigger=trig, ref=ref))
+
+    def tr(key, up_txt, dn_txt):
+        t = _trend(B, key)
+        return (t[0], up_txt if t[0] > 0 else dn_txt) if t else None
+
+    def lvl_trigger(key, what):
+        t = _trend(B, key)
+        if not t or not t[2]:
+            return None
+        away = "under 0.1% away" if t[3] < 0.1 else f"{t[3]:.1f}% away"
+        return f"{what} trend turns {'down' if t[0] > 0 else 'up'} at {t[2]} ({away})"
+
+    w10 = _chg(y10, WEEK, 100)
+    # Duration: long Treasuries
+    sig = [tr("UB", "bond futures trending up", "bond futures trending down")]
+    if d_dir:
+        sig.append((1 if "down" in d_dir["state"].lower() else -1 if "up" in d_dir["state"].lower() else 0,
+                    f"10Y regime: {d_dir['state'].lower()}"))
+    if w10 is not None and abs(w10) >= 5:
+        sig.append((-1 if w10 > 0 else 1, f"10Y {_sg(w10, 0, 'bp')} on the week"))
+    if fed.get("path_wk") is not None and abs(fed["path_wk"]) >= 5:
+        sig.append((-1 if fed["path_wk"] > 0 else 1, f"Fed path repriced {_sg(fed['path_wk'], 0, 'bp')}"))
+    if fed.get("moves") is not None and abs(fed["moves"]) >= 1:
+        sig.append((-1 if fed["moves"] > 0 else 1, f"{abs(fed['moves']):.1f} {'hikes' if fed['moves'] > 0 else 'cuts'} priced"))
+    add("US Treasuries (duration)", sig, lvl_trigger("UB", "Bond-futures"), "storm-pema")
+
+    # Curve
+    def cv(c):
+        if not c:
+            return 0
+        r = c["regime"].lower()
+        return 1 if "steepener" in r else -1 if "flattener" in r else 0
+    a, b = cv(c210), cv(c530)
+    sig = []
+    if c210:
+        sig.append((a * (1 if c210.get("days", 0) >= 3 else 0.5), f"2s10s {c210['regime'].lower()}"))
+    if c530:
+        sig.append((b * (1 if c530.get("days", 0) >= 3 else 0.5), f"5s30s {c530['regime'].lower()}"))
+    sc = sum(v for v, _ in sig)
+    side = 1 if sc >= 1.5 else -1 if sc <= -1.5 else 0
+    rows.append(dict(asset="Yield curve", view={1: "Steepener", -1: "Flattener", 0: "Neutral"}[side], side=side,
+                     score=sc, n=2, why="; ".join(t for _, t in sig) + ("" if side else " (segments disagree)"),
+                     trigger="2s10s and 5s30s settle in the same steepener or flattener regime" if not side else
+                     f"2s10s leaves its {c210['regime'].lower()} regime" if c210 else "", ref="curve-matrix"))
+
+    # US equities
+    sig = [tr("ES", "S&P futures trending up", "S&P futures trending down"),
+           tr("NQ", "Nasdaq trending up", "Nasdaq trending down")]
+    wv = _chg(vix, WEEK)
+    if wv is not None and abs(wv) >= 1.5:
+        sig.append((-1 if wv > 0 else 1, f"VIX {_sg(wv, 1)} on the week"))
+    if "widening" in cred.lower():
+        sig.append((-1, "credit spreads widening across ratings"))
+    elif "tightening" in cred.lower():
+        sig.append((1, "credit spreads tightening"))
+    try:
+        bp = int(brd.split("breadth ")[1].split("%")[0])
+        if bp < 30:
+            sig.append((-1, f"narrow breadth ({bp}% of sectors above 50d)"))
+        elif bp > 65:
+            sig.append((1, f"broad breadth ({bp}% of sectors above 50d)"))
+    except (IndexError, ValueError):
+        pass
+    add("US equities", sig, lvl_trigger("ES", "S&P futures"), "eq-stockbond")
+
+    # Credit
+    sig = []
+    if "widening" in cred.lower():
+        sig.append((-1, "widening spreading across ratings"))
+    elif "tightening" in cred.lower():
+        sig.append((1, "tightening across ratings"))
+    mh, wh = _chg(hy, MONTH, 100), _chg(hy, WEEK, 100)
+    if mh is not None and abs(mh) >= 15:
+        sig.append((-1 if mh > 0 else 1, f"HY spread {_sg(mh, 0, 'bp')} over the month"))
+    if wh is not None and abs(wh) >= 10:
+        sig.append((-1 if wh > 0 else 1, f"HY spread {_sg(wh, 0, 'bp')} on the week"))
+    trig = None
+    if hy is not None and len(hy) > MONTH:
+        ref_lvl = float(hy.iloc[-1 - MONTH]) * 100
+        trig = f"High-yield spread back {'below' if mh and mh > 0 else 'above'} {ref_lvl:.0f}bp (its level a month ago)"
+    add("High-yield credit", sig, trig, "cf-credit")
+
+    # Dollar
+    sig = [tr("Dollar", "dollar trending up", "dollar trending down")]
+    if "BASE-DRIVEN" in fxb:
+        try:
+            net = int(fxb.split("net ")[1].split(" ")[0])
+            sig.append((1 if net > 0 else -1, f"dollar {'up' if net > 0 else 'down'} against {abs(net)} of 6 majors"))
+        except (IndexError, ValueError):
+            pass
+    md = _chg(dxy, MONTH, pct=True)
+    if md is not None and abs(md) >= 1:
+        sig.append((1 if md > 0 else -1, f"{_sg(md, 1, '%')} over the month"))
+    add("US dollar", sig, lvl_trigger("Dollar", "Dollar"), "fx-breadth")
+
+    # Gold
+    sig = [tr("Gold", "gold futures trending up", "gold futures trending down")]
+    if g_dir:
+        sig.append((1 if "up" in g_dir["state"].lower() else -1 if "down" in g_dir["state"].lower() else 0,
+                    f"gold regime: {g_dir['state'].lower().replace('gold ', '')}"))
+    mr = _chg(r10, MONTH, 100)
+    if mr is not None and abs(mr) >= 15:
+        sig.append((-1 if mr > 0 else 1, f"real yields {_sg(mr, 0, 'bp')} over the month"))
+    if md is not None and abs(md) >= 1:
+        sig.append((-1 if md > 0 else 1, f"dollar {_sg(md, 1, '%')} over the month"))
+    add("Gold", sig, lvl_trigger("Gold", "Gold"), "gold-chart")
+
+    # Oil
+    oil = S["yf:CL=F"]
+    sig = [tr("Crude", "crude trending up", "crude trending down")]
+    wo, mo = _chg(oil, WEEK, pct=True), _chg(oil, MONTH, pct=True)
+    if wo is not None and abs(wo) >= 3:
+        sig.append((1 if wo > 0 else -1, f"{_sg(wo, 1, '%')} on the week"))
+    if mo is not None and abs(mo) >= 5:
+        sig.append((1 if mo > 0 else -1, f"{_sg(mo, 1, '%')} over the month"))
+    add("Crude oil", sig, lvl_trigger("Crude", "Crude"), "g-crude")
+
+    # carry forward when each view last changed
+    old = {v["asset"]: v for v in (prev or {}).get("views", [])}
+    for v in rows:
+        o = old.get(v["asset"])
+        if o and o.get("view") == v["view"]:
+            v["since"], v["prev"] = o.get("since", data_to), o.get("prev")
+        else:
+            v["since"], v["prev"] = data_to, (o or {}).get("view")
+        v["score"] = round(float(v["score"]), 1)
+    return rows

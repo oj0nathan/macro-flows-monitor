@@ -720,8 +720,17 @@
         el("td", {}, where[r.ref] ? el("a", { href: `#p-${where[r.ref]}` }, r.name) : r.name),
         el("td", {}, r.level), el("td", { class: r.w.startsWith("+") ? "pos" : r.w.startsWith("−") ? "neg" : "" }, arrow(r), r.w),
         el("td", { class: r.m.startsWith("+") ? "pos" : r.m.startsWith("−") ? "neg" : "" }, r.m)))));
-    const split = Math.min(4, m.themes.length);
-    const p1 = el("div", { class: "pg memo", id: "p-2" }, head(2), el("div", { class: "pg-in m-in" },
+    const split = m.views ? 0 : Math.min(4, m.themes.length);
+    const vcls = (v) => (v.side > 0 ? "ow" : v.side < 0 ? "uw" : "n");
+    const views = m.views ? el("table", { class: "m-views" },
+      el("thead", {}, el("tr", {}, el("th", {}, "Asset"), el("th", {}, "View"), el("th", {}, "Why"), el("th", {}, "What would change it"))),
+      el("tbody", {}, ...m.views.map((v) => el("tr", {},
+        el("td", { class: "a" }, where[v.ref] ? el("a", { href: `#p-${where[v.ref]}` }, v.asset) : v.asset),
+        el("td", {}, el("span", { class: `m-pill ${vcls(v)}` }, v.view),
+          el("div", { class: "m-since" }, v.prev && v.prev !== v.view ? `from ${v.prev}` : `since ${dayStr(Date.parse(v.since) / 1000).replace(/ \d{4}$/, "")}`)),
+        el("td", { class: "w" }, v.why),
+        el("td", { class: "t" }, v.trigger || "–"))))) : null;
+    const p1 = el("div", { class: "pg memo", id: "p-2" }, head(2), el("div", { class: "pg-body" }, el("div", { class: "pg-in m-in" },
       el("div", { class: "m-to" },
         el("div", {}, el("span", {}, "To"), "Readers of the Macro Flows Monitor"),
         el("div", {}, el("span", {}, "From"), "JohoBlogs"),
@@ -731,17 +740,16 @@
         el("div", { class: "m-main" },
           el("h3", {}, "Bottom line"),
           el("ol", { class: "m-bl" }, ...m.bottom_line.map((b) => el("li", {}, b))),
-          el("h3", {}, "What the data is telling us"),
-          ...m.themes.slice(0, split).map(theme)),
+          ...(m.views ? [el("h3", {}, "Positioning view", el("span", { class: "m-h-sub" }, "rules-based · next 1–4 weeks")), views] : m.themes.slice(0, split).map(theme))),
         el("div", { class: "m-side" }, el("h3", {}, "Key readings"), table,
-          el("p", { class: "m-note" }, "Changes are over 5 and 21 trading days. Rates and spreads in basis points. Page numbers link to the full chart.")))), foot(2));
-    const p2 = el("div", { class: "pg memo", id: "p-3" }, head(3), el("div", { class: "pg-in m-in" },
+          el("p", { class: "m-note" }, "Changes are over 5 and 21 trading days. Rates and spreads in basis points. Page numbers link to the full chart."))))), foot(2));
+    const p2 = el("div", { class: "pg memo", id: "p-3" }, head(3), el("div", { class: "pg-body" }, el("div", { class: "pg-in m-in" },
       el("div", { class: "m-cols" },
-        el("div", { class: "m-main" }, el("h3", {}, "What the data is telling us (continued)"), ...m.themes.slice(split).map(theme)),
+        el("div", { class: "m-main" }, el("h3", {}, m.views ? "What the data is telling us" : "What the data is telling us (continued)"), ...m.themes.slice(split).map(theme)),
         el("div", { class: "m-side" },
           el("h3", {}, "What changed this week"), list(m.changed),
-          el("h3", {}, "What to watch"), list(m.watch))),
-      el("p", { class: "m-close" }, `The rest of this pack holds every chart behind these readings, starting with the contents on page ${TOC}. This memo is written automatically from the data at each refresh; it describes what the indicators show and is not a forecast or a recommendation.`)), foot(3));
+          el("h3", {}, "What to watch next"), list(m.watch))),
+      el("p", { class: "m-close" }, `The rest of this pack holds every chart behind these readings, starting with the contents on page ${TOC}. This memo is written automatically from the data at each refresh; the positioning view is a mechanical score of the dashboard's signals over a 1–4 week horizon, not a forecast and not personal advice. It takes no account of anyone's objectives or circumstances.`))), foot(3));
     main.append(p1, p2);
   }
 
