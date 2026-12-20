@@ -414,7 +414,7 @@ def build(R, sections, data_to, prev=None):
                 changed=changed, watch=watch[:6], views=views)
 
 
-# ----------------------------------------------------------------------------- positioning view
+# ----------------------------------------------------------------------------- signal tilt
 def _trend(B, key):
     """Trend board row -> (state +1/-1, run days, flip level text, distance %)."""
     for r in (B.get("storm-pema") or {}).get("rows", []):
@@ -430,13 +430,13 @@ def _trend(B, key):
 
 
 def _positioning(B, S, fed, cred, brd, fxb, d_dir, g_dir, c210, c530, prev, data_to):
-    """Each asset: a handful of signals scored +1 / -1, summed into Overweight / Neutral / Underweight.
+    """Each asset: a handful of signals scored +1 / -1, summed into a Positive / Neutral / Negative signal tilt.
     Horizon is the next few weeks; every signal is one the dashboard shows."""
     y10, r10, spx, vix, dxy, hy = (S["fred:DGS10"], S["fred:DFII10"], S["yf:^GSPC"], S["yf:^VIX"],
                                    S["yf:DX-Y.NYB"], S["fred:BAMLH0A0HYM2"])
     rows = []
 
-    def add(asset, sigs, trig, ref, labels=("Overweight", "Neutral", "Underweight")):
+    def add(asset, sigs, trig, ref, labels=("Positive", "Neutral", "Negative")):
         sigs = [x for x in sigs if x and x[0]]
         score = sum(v for v, _ in sigs)
         n = max(len(sigs), 1)
@@ -567,7 +567,9 @@ def _positioning(B, S, fed, cred, brd, fxb, d_dir, g_dir, c210, c530, prev, data
     add("Crude oil", sig, lvl_trigger("Crude", "Crude"), "g-crude")
 
     # carry forward when each view last changed
-    old = {v["asset"]: v for v in (prev or {}).get("views", [])}
+    renamed = {"Overweight": "Positive", "Underweight": "Negative"}
+    old = {v["asset"]: dict(v, view=renamed.get(v.get("view"), v.get("view")), prev=renamed.get(v.get("prev"), v.get("prev")))
+           for v in (prev or {}).get("views", [])}
     for v in rows:
         o = old.get(v["asset"])
         if o and o.get("view") == v["view"]:
