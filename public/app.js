@@ -700,6 +700,51 @@
     "The models are simplified and built from free public data that may be delayed, revised, incomplete or wrong. Readings can change after publication. No representation or warranty is made as to accuracy or completeness.",
     "Do your own research and consider speaking with a licensed financial adviser before making any investment decision. JohoBlogs accepts no liability for any loss arising from the use of this material.",
   ];
+  // ---------------------------------------------------------------- two-page memo at the front of the pack
+  function renderMemo(main, m, pages, { longDate, dataTo, yr, TOC }) {
+    const where = {};
+    pages.forEach((pg) => pg.blocks.forEach((b) => { if (b.id && !(b.id in where)) where[b.id] = pg.n; }));
+    const ref = (id) => (id && where[id] ? el("a", { class: "m-ref", href: `#p-${where[id]}` }, `p.${where[id]}`) : null);
+    const head = (n) => el("div", { class: "m-head" },
+      el("div", { class: "m-mark" }, el("b", {}, "JOHO"), el("i", {}, "BLOGS"), el("span", {}, "Macro Memo")),
+      el("div", { class: "m-meta" }, `${longDate} · page ${n - 1} of 2`));
+    const foot = (n) => el("div", { class: "m-foot" },
+      el("span", {}, `© ${yr} JohoBlogs. For information only; not investment advice. See Important information at the end of this pack.`),
+      el("span", {}, `page ${n} of the pack · data to ${dataTo}`));
+    const theme = (t) => el("div", { class: "m-theme" }, el("h4", {}, t.title, ref(t.ref)), el("p", {}, t.text));
+    const list = (items) => el("ul", { class: "m-list" }, ...items.map((x) => el("li", {}, x.text, ref(x.ref))));
+    const arrow = (r) => (r.up == null ? "" : r.up ? "▲ " : "▼ ");
+    const table = el("table", { class: "m-table" },
+      el("thead", {}, el("tr", {}, el("th", {}, "Indicator"), el("th", {}, "Level"), el("th", {}, "1 week"), el("th", {}, "1 month"))),
+      el("tbody", {}, ...m.table.map((r) => el("tr", {},
+        el("td", {}, where[r.ref] ? el("a", { href: `#p-${where[r.ref]}` }, r.name) : r.name),
+        el("td", {}, r.level), el("td", { class: r.w.startsWith("+") ? "pos" : r.w.startsWith("−") ? "neg" : "" }, arrow(r), r.w),
+        el("td", { class: r.m.startsWith("+") ? "pos" : r.m.startsWith("−") ? "neg" : "" }, r.m)))));
+    const split = Math.min(4, m.themes.length);
+    const p1 = el("div", { class: "pg memo", id: "p-2" }, head(2), el("div", { class: "pg-in m-in" },
+      el("div", { class: "m-to" },
+        el("div", {}, el("span", {}, "To"), "Readers of the Macro Flows Monitor"),
+        el("div", {}, el("span", {}, "From"), "JohoBlogs"),
+        el("div", {}, el("span", {}, "Date"), `${longDate} (data to ${dataTo})`),
+        el("div", { class: "m-re" }, el("span", {}, "Re"), m.headline)),
+      el("div", { class: "m-cols" },
+        el("div", { class: "m-main" },
+          el("h3", {}, "Bottom line"),
+          el("ol", { class: "m-bl" }, ...m.bottom_line.map((b) => el("li", {}, b))),
+          el("h3", {}, "What the data is telling us"),
+          ...m.themes.slice(0, split).map(theme)),
+        el("div", { class: "m-side" }, el("h3", {}, "Key readings"), table,
+          el("p", { class: "m-note" }, "Changes are over 5 and 21 trading days. Rates and spreads in basis points. Page numbers link to the full chart.")))), foot(2));
+    const p2 = el("div", { class: "pg memo", id: "p-3" }, head(3), el("div", { class: "pg-in m-in" },
+      el("div", { class: "m-cols" },
+        el("div", { class: "m-main" }, el("h3", {}, "What the data is telling us (continued)"), ...m.themes.slice(split).map(theme)),
+        el("div", { class: "m-side" },
+          el("h3", {}, "What changed this week"), list(m.changed),
+          el("h3", {}, "What to watch"), list(m.watch))),
+      el("p", { class: "m-close" }, `The rest of this pack holds every chart behind these readings, starting with the contents on page ${TOC}. This memo is written automatically from the data at each refresh; it describes what the indicators show and is not a forecast or a recommendation.`)), foot(3));
+    main.append(p1, p2);
+  }
+
   // ---------------------------------------------------------------- intelligence pack (?pack)
   function renderPack(data) {
     document.body.classList.add("pack");
@@ -730,17 +775,18 @@
       if (carry.length) pages.push({ sec: s, title: s.title, blocks: carry });
     }
     const first = {};
-    pages.forEach((pg, i) => { pg.n = i + 3; if (!(pg.sec.id in first)) first[pg.sec.id] = pg.n; });
+    const TOC = data.memo ? 4 : 2, P0 = TOC + 1;
+    pages.forEach((pg, i) => { pg.n = i + P0; if (!(pg.sec.id in first)) first[pg.sec.id] = pg.n; });
     const accent = (s) => ACCENT[s.id] || BRAND;
     const yr = upd.getFullYear();
     const foot = (n) => el("div", { class: "pg-foot" }, el("span", {}, `© ${yr} JohoBlogs · Macro Intelligence Pack`, el("br"), "For information only · not investment advice"),
       el("span", {}, `${longDate} · page ${n}`, el("br"), `data to ${dataTo}`));
-    const chips = (cur) => el("nav", { class: "pg-tabs" }, el("a", { href: "#p-2", title: "Contents" }, "⌂"),
+    const chips = (cur) => el("nav", { class: "pg-tabs" }, el("a", { href: `#p-${TOC}`, title: "Contents" }, "⌂"),
       ...data.sections.filter((s) => s.id in first).map((s) => el("a", { href: `#p-${first[s.id]}`, class: s.id === cur ? "on" : "", style: `--c:${accent(s)}` }, s.tab || s.title)));
 
     main.append(el("div", { class: "pack-bar" },
       el("a", { href: location.pathname }, "← Back to dashboard"),
-      el("span", {}, `${pages.length + 3} pages`),
+      el("span", {}, `${pages.length + P0} pages`),
       el("a", { class: "dl", href: PACK_URL, download: "" }, "Download PDF")));
 
     // cover: white wordmark on black
@@ -764,10 +810,11 @@
         el("h4", {}, el("span", {}, s.num), s.title),
         ...mine.map((pg) => el("a", { href: `#p-${pg.n}` }, el("span", {}, pg.title), el("b", {}, pg.n)))));
     }
-    main.append(el("div", { class: "pg", id: "p-2", style: "--sec:#c9b48a" },
+    if (data.memo) renderMemo(main, data.memo, pages, { longDate, dataTo, yr, TOC });
+    main.append(el("div", { class: "pg", id: `p-${TOC}`, style: "--sec:#c9b48a" },
       el("div", { class: "pg-top" }, el("div", {}, el("div", { class: "pg-kick" }, "JohoBlogs · Intelligence Pack"), el("h2", {}, "Contents")),
         el("div", { class: "pg-note" }, "Every entry is a link. The tab row on each page jumps between sections; ⌂ returns here.")),
-      el("div", { class: "pg-body" }, el("div", { class: "pg-in" }, toc)), foot(2)));
+      el("div", { class: "pg-body" }, el("div", { class: "pg-in" }, toc)), foot(TOC)));
 
     for (const pg of pages) {
       const acc = accent(pg.sec);
@@ -786,7 +833,7 @@
         inner.append(node);
       }
     }
-    const lastN = pages.length + 3;
+    const lastN = pages.length + P0;
     main.append(el("div", { class: "pg disc", id: `p-${lastN}`, style: "--sec:#c9b48a" },
       el("div", { class: "pg-top" }, el("div", {}, el("div", { class: "pg-kick" }, "JohoBlogs · Intelligence Pack"), el("h2", {}, "Important information"))),
       el("div", { class: "pg-body" }, el("div", { class: "pg-in" },

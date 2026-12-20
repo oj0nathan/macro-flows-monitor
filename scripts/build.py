@@ -27,7 +27,8 @@ import pandas as pd
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import report_charts as RC  # noqa: E402
+import report_charts as RC
+import memo as MEMO  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "public" / "data.json"
@@ -2520,9 +2521,15 @@ def main():
     apply_public_text(sections)
     apply_briefs(sections)
     now = dt.datetime.now(dt.timezone.utc)
+    data_to = last_date(R["fred:DGS10"]) if "fred:DGS10" in R else old.get("data_to")
+    try:
+        memo = MEMO.build(R, sections, data_to)
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+        memo = old.get("memo")
     data = dict(
         updated=now.strftime("%Y-%m-%dT%H:%MZ"),
-        data_to=last_date(R["fred:DGS10"]) if "fred:DGS10" in R else old.get("data_to"),
+        data_to=data_to, memo=memo,
         tape=tape, sections=sections, stale=stale,
         failed_sources=sorted(k for k in errors if not k.startswith("zq:")),
     )
