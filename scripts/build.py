@@ -1752,7 +1752,7 @@ def sec_factors(R):
     def fit_cell(v):
         t, c = fit_tag(v)
         return dict(text=f"{v:.2f} · {t}", color=c) if c else dict(text=f"{v:.2f} · {t}", dim=True)
-    rows = [dict(name=f"{sm['name']} ({sm['stock']}) · {g}", short=sm["stock"] + (" · weak fit" if fit_tag(sm["r2"])[0] == "weak" else ""), color=gcol.get(g, C["white"]),
+    rows = [dict(name=f"{sm['name']} ({sm['stock']}) · {g}", short=sm["stock"] + ("*" if fit_tag(sm["r2"])[0] == "weak" else ""), color=gcol.get(g, C["white"]),
                  cells=[dict(text=f"{sm['tot21']:+.1f}", color=C["green"] if sm["tot21"] >= 0 else C["red"]),
                         dict(text=f"{sm['idio21']:+.1f}", color=C["green"] if sm["idio21"] >= 0 else C["red"]),
                         dict(text=sm["top"], color=MFRA_COL[sm["top"]]), fit_cell(sm["r2"])])
@@ -1760,7 +1760,7 @@ def sec_factors(R):
     overview = dict(type="table", id="factor-overview", mhide=[3], title="All names · last 21 days",
                     head=["Stock", "Return %", "Idiosyncratic %", "Biggest flow (5d)", "R² · fit"], rows=rows, wide=True,
                     source="Return = actual compounded return. Idiosyncratic = sum of daily moves the market, sector and "
-                           "sub-industry do not explain. Weak fit (R² below 0.40) = low confidence in the split")
+                           "sub-industry do not explain. * or weak = weak fit (R² below 0.40): low confidence in the split")
     sec = dict(id="factors", num="10", title="Factor flows · the AI trade",
                intro="Single-stock return attribution across the AI trade — the hyperscalers spending the money, the "
                      "chip, memory and equipment makers it flows to, the networking, optics, server and power suppliers, "
