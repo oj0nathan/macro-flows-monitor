@@ -1668,21 +1668,39 @@ def mfra(R, stock, sector, sub, market="SPY", N=21):
     return contrib, total, betas, r2
 
 
+def fit_tag(r2):
+    """How much of the stock's daily moves the factors explain: (label, colour)."""
+    return ("weak", "#FF9F4A") if not r2 >= 0.4 else ("ok", None) if r2 < 0.7 else ("good", None)
+
+
+def comp_ret(total, n=None):
+    """Actual compounded return (%) from daily % moves: rolling n days, or over the whole series."""
+    lg = np.log1p(total / 100)
+    return np.expm1(lg.sum() if n is None else lg.rolling(n).sum()) * 100
+
+
 def mfra_option(R, stock, name, sector, sub, market="SPY", N=21, roll=5, start="2024-01-01"):
     contrib, total, betas, r2 = mfra(R, stock, sector, sub, market, N)
-    roll_c, roll_t = contrib.rolling(roll).sum(), total.rolling(roll).sum()
+    roll_c, roll_t = contrib.rolling(roll).sum(), comp_ret(total, roll)
     last = {k: float(roll_c[k].iloc[-1]) for k in MFRA_COL}
     top = max(last, key=lambda k: abs(last[k]))
-    cum = contrib[contrib.index >= f"{contrib.index[-1].year}-01-01"].sum()
+    ytd = contrib.index >= f"{contrib.index[-1].year}-01-01"
+    cum = contrib[ytd].sum()
+    r2_now = float(r2.iloc[-1])
+    fit, fit_col = fit_tag(r2_now)
     chart = dict(type="chart", id=f"mfra-{stock}", title=f"{name} ({stock}) · factor flows", window=365, wide=True,
                  source=f"Yahoo Finance ({stock}, {sector}, {sub}, {market}) · {N}-day rolling OLS with intercept, "
                         f"{roll}-day rolling sums",
-                 current=dict(name=f"{roll}d {roll_t.iloc[-1]:+.2f}% · top {top} {last[top]:+.2f}% · R² {r2.iloc[-1]:.2f}",
+                 current=dict(name=f"{roll}d {roll_t.iloc[-1]:+.2f}% · top {top} {last[top]:+.2f}% · R² {r2_now:.2f} ({fit} fit)",
                               color=MFRA_COL[top]),
                  info=f"{name}'s {roll}-day return split into four flows: the broad market ({market}), its sector "
                       f"({sector} minus the market), its sub-industry ({sub} minus the sector) and the idiosyncratic "
-                      "remainder — company-specific news and fundamental flows. Factors are made independent by "
-                      "differencing; betas come from a rolling regression.",
+                      "remainder — company-specific news and fundamental flows. Each factor is measured relative "
+                      "to the one above it, which reduces overlap but does not remove it: sector and sub-industry can "
+                      "still move together, so read those two as a pair. Betas come from a rolling regression. Bars add "
+                      "up daily contributions; the white line is the actual compounded return, so the two can differ "
+                      "slightly. R² is the share of daily moves the factors explain; below 0.40 is a weak fit, so "
+                      "treat the split as low confidence.",
                  panes=[dict(height=230, series=[
                             dict(type="stack", components=[dict(name=k, color=c, data=ser(roll_c[k], 2, start))
                                                            for k, c in MFRA_COL.items()]),
@@ -1701,17 +1719,22 @@ def mfra_option(R, stock, name, sector, sub, market="SPY", N=21, roll=5, start="
         cells.append(dict(text=f"{betas[k].iloc[-1]:+.2f}" if k in betas else "", dim=True))
         return dict(name=k, color=MFRA_COL[k], cells=cells)
     rows = [row(k) for k in MFRA_COL]
-    rows.append(dict(name="Total return", cells=[dict(text=f"{total.rolling(5).sum().iloc[-1]:+.2f}"),
-                                                 dict(text=f"{total.rolling(21).sum().iloc[-1]:+.2f}"),
-                                                 dict(text=f"{total[total.index >= f'{total.index[-1].year}-01-01'].sum():+.1f}"),
-                                                 dict(text=f"R² {r2.iloc[-1]:.2f}", dim=True)]))
+    act = [float(comp_ret(total, 5).iloc[-1]), float(comp_ret(total, 21).iloc[-1]), float(comp_ret(total[ytd]))]
+    simple = [float(total.rolling(5).sum().iloc[-1]), float(total.rolling(21).sum().iloc[-1]), float(total[ytd].sum())]
+    dp = (2, 2, 1)
+    rows.append(dict(name="Compounding", cells=[dict(text=f"{x - y:+.{d}f}", dim=True) for x, y, d in zip(act, simple, dp)]
+                     + [dict(text="")]))
+    rows.append(dict(name="Actual return", cells=[dict(text=f"{x:+.{d}f}") for x, d in zip(act, dp)]
+                     + [dict(text=f"R² {r2_now:.2f} · {fit}", color=fit_col) if fit_col else
+                        dict(text=f"R² {r2_now:.2f} · {fit}", dim=True)]))
     tbl = dict(type="table", id=f"mfra-{stock}-t", title=f"{stock} · attribution snapshot (% points)",
                head=["Flow", "5d", "21d", "YTD", "β now"], rows=rows,
-               source="Sums of daily contributions (simple, not compounded)")
+               source="Flows are sums of daily contributions; Compounding is the gap between that sum and the "
+                      "actual return")
     idio21 = float(contrib["Idiosyncratic"].rolling(21).sum().iloc[-1])
     return dict(label=f"{name} ({stock})", blocks=[chart, tbl]), dict(stock=stock, name=name, idio21=idio21,
-                                                                     tot21=float(total.rolling(21).sum().iloc[-1]),
-                                                                     top=top, r2=float(r2.iloc[-1]))
+                                                                     tot21=act[1],
+                                                                     top=top, r2=r2_now)
 
 
 def sec_factors(R):
@@ -1726,14 +1749,18 @@ def sec_factors(R):
                    "(software IGV, internet FDN, semiconductors SMH, clean energy ICLN, nuclear URA, aerospace ITA).")
     gcol = {"Hyperscalers": "#5FD3E8", "AI chips": "#76b900", "Memory": "#FFB86B", "Chip equipment (SPE)": "#3DDC84",
             "Networking & optics": "#5FD3E8", "Data-centre hardware": "#B79CFF", "Power": "#F2CF5B", "Space": "#FF7EB6"}
-    rows = [dict(name=f"{sm['name']} ({sm['stock']}) · {g}", short=sm["stock"], color=gcol.get(g, C["white"]),
+    def fit_cell(v):
+        t, c = fit_tag(v)
+        return dict(text=f"{v:.2f} · {t}", color=c) if c else dict(text=f"{v:.2f} · {t}", dim=True)
+    rows = [dict(name=f"{sm['name']} ({sm['stock']}) · {g}", short=sm["stock"] + (" · weak fit" if fit_tag(sm["r2"])[0] == "weak" else ""), color=gcol.get(g, C["white"]),
                  cells=[dict(text=f"{sm['tot21']:+.1f}", color=C["green"] if sm["tot21"] >= 0 else C["red"]),
                         dict(text=f"{sm['idio21']:+.1f}", color=C["green"] if sm["idio21"] >= 0 else C["red"]),
-                        dict(text=sm["top"], color=MFRA_COL[sm["top"]]), dict(text=f"{sm['r2']:.2f}", dim=True)])
+                        dict(text=sm["top"], color=MFRA_COL[sm["top"]]), fit_cell(sm["r2"])])
             for g, sm in summ]
     overview = dict(type="table", id="factor-overview", mhide=[3], title="All names · last 21 days",
-                    head=["Stock", "Return %", "Idiosyncratic %", "Biggest flow (5d)", "R²"], rows=rows, wide=True,
-                    source="Idiosyncratic = what the market, sector and sub-industry do not explain")
+                    head=["Stock", "Return %", "Idiosyncratic %", "Biggest flow (5d)", "R² · fit"], rows=rows, wide=True,
+                    source="Return = actual compounded return. Idiosyncratic = sum of daily moves the market, sector and "
+                           "sub-industry do not explain. Weak fit (R² below 0.40) = low confidence in the split")
     sec = dict(id="factors", num="10", title="Factor flows · the AI trade",
                intro="Single-stock return attribution across the AI trade — the hyperscalers spending the money, the "
                      "chip, memory and equipment makers it flows to, the networking, optics, server and power suppliers, "
@@ -2128,9 +2155,10 @@ BLOCK_TEXT = {
                         read="Top: S&P momentum minus each future's (above zero = S&P ahead). Bottom: price correlation "
                              "with each — falling correlation with Nasdaq or Russell means leadership inside the market "
                              "is splitting."),
-    "factor-overview": dict(read="Return is each stock's last 21 days. 'Idiosyncratic' is the part the market, sector "
+    "factor-overview": dict(read="Return is each stock's actual 21-day return. 'Idiosyncratic' is the part the market, sector "
                                  "and sub-industry do not explain — large values mean company-specific news or flows "
-                                 "are driving the stock."),
+                                 "are driving the stock. A 'weak' fit means the factors explain little, so read "
+                                 "that stock's split with caution."),
 }
 
 
@@ -2388,7 +2416,7 @@ BRIEF = {
     "factor-overview": dict(ind="21-day return of each AI-trade stock and its company-specific part",
                             why="Large idiosyncratic part = the stock moves on its own news, not the trade",
                             out=["Biggest flow 'Market' → riding the index", "'Idiosyncratic' → stock-specific story",
-                                 "High R² → factors explain the stock well"]),
+                                 "'Weak' fit → low confidence in the split"]),
 }
 FACTOR_BRIEF = dict(ind="5-day return split into market (SPY), sector, sub-industry and company-specific flows · rolling betas · R²",
                     why="Tells you whether the stock is moving with the AI trade or on its own",
