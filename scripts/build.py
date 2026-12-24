@@ -29,6 +29,7 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import report_charts as RC
 import memo as MEMO  # noqa: E402
+import takeaways as TAKEAWAYS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "public" / "data.json"
@@ -110,25 +111,49 @@ def nyfed(path):
     return df.sort_index()
 
 
-def yahoo(sym, rng="15y"):
+def _yahoo_raw(sym, rng):
     r = get(f"https://query1.finance.yahoo.com/v8/finance/chart/{requests.utils.quote(sym)}",
             params={"range": rng, "interval": "1d"})
     res = r.json()["chart"]["result"][0]
-    ts = res.get("timestamp") or []
-    off = res["meta"].get("gmtoffset", 0) or 0
-    close = res["indicators"]["quote"][0]["close"]
-    idx = pd.to_datetime(np.array(ts, dtype="int64") + off, unit="s").normalize()
-    s = pd.Series(close, index=idx, dtype=float).dropna()
+    # Each bar is dated in the exchange's own time zone. The single gmtoffset Yahoo returns is today's, so using it
+    # for the whole history moves the other half of every year (summer or winter time) to the wrong day.
+    tz = res["meta"].get("exchangeTimezoneName") or "UTC"
+    idx = pd.to_datetime(res.get("timestamp") or [], unit="s", utc=True).tz_convert(tz).tz_localize(None).normalize()
+    return res, tz, idx
+
+
+def fx_day_end(o, c, last_price, last_day):
+    """Yahoo's finished FX bars hold the price at the START of their day (London midnight), which is the end of the
+    previous business day. Re-date them, and keep the live price on the day it was quoted."""
+    df = pd.DataFrame({"o": o, "c": c}).dropna()
+    df = df[df.index.dayofweek < 5]
+    v = df.c.copy()
+    v.iloc[-1] = df.o.iloc[-1]
+    v.index = v.index - pd.offsets.BDay(1)
+    if last_price and last_day is not None:
+        if last_day.dayofweek > 4:
+            last_day = last_day - pd.offsets.BDay(1)
+        if last_day >= v.index[-1]:
+            v[last_day] = float(last_price)
+    return v[~v.index.duplicated(keep="last")].sort_index()
+
+
+def yahoo(sym, rng="15y"):
+    res, tz, idx = _yahoo_raw(sym, rng)
+    q = res["indicators"]["quote"][0]
+    s = pd.Series(q["close"], index=idx, dtype=float)
+    if sym.endswith("=X"):
+        m = res["meta"]
+        t = m.get("regularMarketTime")
+        day = pd.Timestamp(t, unit="s", tz="UTC").tz_convert(tz).tz_localize(None).normalize() if t else None
+        return fx_day_end(pd.Series(q["open"], index=idx, dtype=float), s, m.get("regularMarketPrice"), day).rename(sym)
+    s = s.dropna()
     return s[~s.index.duplicated(keep="last")].rename(sym)
 
 
 def yahoo_ohlc(sym, rng="15y"):
-    r = get(f"https://query1.finance.yahoo.com/v8/finance/chart/{requests.utils.quote(sym)}",
-            params={"range": rng, "interval": "1d"})
-    res = r.json()["chart"]["result"][0]
-    off = res["meta"].get("gmtoffset", 0) or 0
+    res, _, idx = _yahoo_raw(sym, rng)
     q = res["indicators"]["quote"][0]
-    idx = pd.to_datetime(np.array(res.get("timestamp") or [], dtype="int64") + off, unit="s").normalize()
     df = pd.DataFrame({k: q[k] for k in ("open", "high", "low", "close")}, index=idx, dtype=float).dropna()
     return df[~df.index.duplicated(keep="last")]
 
@@ -2285,189 +2310,7 @@ def apply_public_text(sections):
     return sections
 
 
-# ----------------------------------------------------------------------------
-# Point-form briefs: Indicator · Now (live) · Why it matters · Outcomes
-# ----------------------------------------------------------------------------
-BRIEF = {
-    # 01 rates regime
-    "r10-dials": dict(ind="Three regime gauges on the US 10Y: volatility, positioning pressure, direction",
-                      why="The biggest rate moves come when all three point the same way"),
-    "r10-chart": dict(ind="US 10Y yield · MOVE-index volatility impulse · hedging premium (implied − realized vol) · "
-                          "10-day move ÷ volatility",
-                      why="Rates set the discount rate for every asset; a regime change here spreads everywhere"),
-    # 02 policy
-    "fedwatch": dict(ind="Fed funds futures: probability of each rate range after each FOMC meeting",
-                     why="Shows how many hikes or cuts are priced, and how sure the market is",
-                     out=["Most weight on higher ranges → hikes priced", "Most weight on lower ranges → cuts priced",
-                          "Split rows → uncertain meeting: expect volatility around it"]),
-    "ff-strip": dict(ind="Implied policy rate for each month, today vs 1 day / 1 week / 1 month ago",
-                     why="The change in the path is what moves front-end yields and the dollar",
-                     out=["Today above before → hikes added (hawkish repricing)",
-                          "Today below before → cuts added (dovish repricing)"]),
-    "cf-fed": dict(ind="Cyclical gap = fed funds − core CPI · Structural gap = fed funds − nominal GDP growth",
-                   why="Tight on inflation but loose on growth = stress in weak borrowers while the economy holds up"),
-    "cf-fed-t": dict(ind="Today's inputs and the two yes/no tests", why="Two YES = the regime is on"),
-    # 03 decomp
-    "curve-complex": dict(ind="Nominal, real (TIPS) and breakeven curves · today (solid) vs 1 month ago (dashed)",
-                          why="Nominal = real + inflation; shows which part of the curve has moved",
-                          out=["Real curve shifted most → growth / Fed story",
-                               "Breakeven curve shifted most → inflation story"]),
-    "curve-decomp": dict(ind="Each tenor's yield change split into real yield and breakeven",
-                         why="Real-led rises tighten financial conditions; breakeven-led rises are an inflation scare",
-                         out=["Mostly blue (real) → policy / growth driven", "Mostly copper (inflation) → inflation driven"]),
-    "ratedecomp10": dict(ind="10Y yield change over 63 days = real-yield part + inflation part",
-                         why="Tells you whether the 10Y is moving on growth / Fed or on inflation"),
-    "ratedecomp10-t": dict(ind="The same split over every window", why="A driver flip between windows = the story is changing"),
-    "ratedecomp5": dict(ind="5Y yield change over 63 days = real-yield part + inflation part",
-                        why="Closer to the Fed outlook than the 10Y"),
-    "ratedecomp5-t": dict(ind="The same split over every window",
-                          why="Inflation driving the 5Y but not the 10Y = near-term price shock, not a long-run problem"),
-    # 04 curve
-    "curve-matrix": dict(ind="Regime of every spread pair on the nominal, real and breakeven curves (20 days)",
-                         why="Agreement across cells = one story moving the whole curve"),
-    "curve-trans": dict(ind="What the 2s10s regime turned into 20 trading days later, historically",
-                        why="Base rates for the next regime, not a forecast"),
-    "curve-ribbons": dict(ind="2s10s nominal, 5s30s real and 5s30s breakeven spreads with their regime underneath",
-                          why="Long single-colour runs = persistent trend; fast flips = range-bound curve"),
-    # 05 cross
-    "xasset-timeline": dict(ind="Direction of S&P 500, 10Y yield and dollar (20-day move ÷ vol) → 8 regimes",
-                            why="Names the macro trade the market is in today"),
-    "cfr-cov": dict(ind="Vol-adjusted 20-day moves of S&P futures, 10Y yield, dollar · average |correlation| between them",
-                    why="High linkage = one macro factor drives all three; diversification weakens",
-                    out=["Avg |ρ| > 0.6 → one-factor market", "0.3–0.6 → moderate linkage", "< 0.3 → each asset trades its own story"]),
-    "cfr-cov-t": dict(ind="20-day correlation matrix and vol-adjusted moves",
-                      why="Green = move together, red = opposite; stronger colour = tighter link"),
-    "cf-credit": dict(ind="Share of 7 rating tiers (AAA→CCC) with wider spreads than 5/20/60/120 days ago · HY spread · CCC−BB",
-                      why="Shows whether credit stress has moved beyond the weakest borrowers"),
-    "cf-credit-t": dict(ind="Tiers wider on each window, and the spread levels",
-                        why="High diffusion + low HY level = early stage; high + high = late stage"),
-    # 06 equities
-    "eq-attr": dict(ind="S&P 500 futures 20-day return split into US, German, Japanese, UK 10Y yield moves + residual",
-                    why="Shows whether stocks are trading on global rates or on their own news",
-                    out=["Big coloured bars, high R² → rates-driven market", "Big grey residual → earnings / flows driven"]),
-    "eq-attr-t": dict(ind="60-day betas and 20-day contributions per yield", why="Shows which country's yields matter most right now"),
-    "eq-stockbond": dict(ind="20-day direction of stocks and bonds · who leads in vol terms · 2s10s regime",
-                         why="Says whether bonds are hedging equities or falling with them"),
-    "eq-sectors": dict(ind="Each sector's weighted contribution to the S&P 1-month return",
-                       why="Shows whether the move is broad or carried by one or two sectors",
-                       out=["One tall colour → narrow, fragile move", "Many small bars same sign → broad move"]),
-    "eq-breadth": dict(ind="Share of 11 sector ETFs above their 50-day average · cross-sector dispersion",
-                       why="Breadth confirms or contradicts the index; dispersion shows if sectors trade one story",
-                       out=["High breadth → broad advance", "Low breadth with index up → narrow leadership",
-                            "High dispersion → stock-picker's market", "Low dispersion → one macro driver"]),
-    "eq-rrg": dict(ind="Sector relative strength vs S&P (x) and its momentum (y)",
-                   why="Shows where each sector is in the leadership cycle",
-                   out=["Top-right leading", "Bottom-right weakening", "Bottom-left lagging", "Top-left improving (next leaders)"]),
-    "eq-csm": dict(ind="Tech (XLK) vol-adjusted 20-day momentum minus SPY, RSP and each sector",
-                   why="Tech is the market's biggest weight; its lead or lag sets the index tone",
-                   out=["Above zero → tech outperforming", "Lines falling through zero together → rotation out of tech"]),
-    "eq-ranks": dict(ind="Tech's momentum gap vs every sector today", why="Green = tech ahead, red = behind"),
-    "cf-rotation": dict(ind="Average pairwise correlation of the 11 S&P sectors (20 days) + S&P 20-day direction",
-                        why="Separates money changing seats inside the market from money leaving it"),
-    "cf-rotation-t": dict(ind="The four tests behind the regime", why="High and rising correlation with a falling index = risk-off"),
-    # 07 gold
-    "gold-dials": dict(ind="Three regime gauges on gold: volatility, positioning pressure, direction",
-                       why="Gold's biggest moves come when all three agree"),
-    "gold-chart": dict(ind="Gold futures · GVZ volatility impulse · hedging premium · 10-day move ÷ volatility",
-                       why="Gold is the market's hedge against the dollar and real rates"),
-    "gold-attr": dict(ind="Gold's 20-day move split into the dollar, real yields and a residual",
-                      why="A growing residual means gold trades on flows (central banks, ETFs, geopolitics), not macro",
-                      out=["Dollar / real-yield bars dominate → macro-driven", "Residual dominates → flow-driven"]),
-    # 08 fx
-    "fx-breadth": dict(ind="How many of 6 majors the dollar beat over a month · dollar's share of FX movement",
-                       why="Separates a genuine dollar trend from moves in other currencies"),
-    "fx-breadth-t": dict(ind="Each cross's move split into dollar strength and the other currency",
-                         why="High dollar share across the board confirms a broad dollar move"),
-    "fx-carry-attr": dict(ind="S&P 500 futures 20-day return split into carry FX (AUDJPY, MXNJPY, AUDUSD), dollar, USDJPY",
-                          why="Large carry bars = stocks trading as a risk-appetite / funding story",
-                          out=["Carry bars dominate → risk-appetite driven", "Grey residual dominates → FX not driving stocks"]),
-    "fx-carry-attr-t": dict(ind="60-day betas and 20-day contributions per currency", why="Shows which FX pair matters most"),
-    "fx-eurusd": dict(ind="EURUSD vs 2Y/5Y/10Y rate differentials (Germany − US)",
-                      why="Rates explain FX over time; gaps between spot and differentials tend to close",
-                      out=["Spot tracks differentials → rate-driven", "Spot diverges → dislocation or risk flows"]),
-    "fx-usdjpy": dict(ind="USDJPY vs 2Y/5Y/10Y rate differentials (US − Japan)",
-                      why="The yen leg of the global rate story",
-                      out=["Spot tracks differentials → rate-driven", "Spot diverges → intervention / risk flows"]),
-    "fx-gbpusd": dict(ind="GBPUSD vs 2Y/5Y/10Y rate differentials (UK − US)",
-                      why="Sterling against the UK rate backdrop",
-                      out=["Spot tracks differentials → rate-driven", "Spot diverges → UK-specific risk"]),
-    "fx-audusd": dict(ind="AUDUSD modelled on commodities and equities",
-                      why="The commodity currency: a global growth gauge",
-                      out=["Small residual → explained by commodities / stocks", "Large residual → AUD-specific flows"]),
-    # 09 bonds · stocks · oil
-    "storm-covr": dict(ind="Average |correlation| of long-bond, S&P and crude futures (10 obs, EMA 2)",
-                       why="When one factor drives all three, bonds stop diversifying a portfolio"),
-    "storm-cov": dict(ind="Vol-adjusted 20-day moves of long-bond, S&P and crude futures",
-                      why="Shows which of the three is trending hardest, on a comparable scale",
-                      out=["Lines far apart in opposite directions → strong relative trends", "Lines bunched near zero → no trend"]),
-    "storm-cov-mx": dict(ind="20-day correlation matrix", why="Green = move together, red = opposite"),
-    "storm-natr": dict(ind="Long-bond ATR rescaled to −1…+1 within its range, and its slope",
-                       why="Bond volatility leads cross-asset volatility"),
-    "storm-natr-ladder": dict(ind="The same volatility state on horizons from 5 to 50 days",
-                              why="Short horizons turning first is how a volatility regime change starts"),
-    "storm-cso": dict(ind="Long-bond momentum minus S&P and minus crude momentum (vol-adjusted)",
-                      why="Bonds beating both = defensive market; lagging both = risk-on or inflation tone"),
-    "storm-pema": dict(ind="Price vs its 20-day trend, scaled by usual distance · price that flips it tomorrow",
-                       why="The closer the flip level, the more fragile the trend"),
-    "storm-csmom": dict(ind="S&P momentum minus each future's (top) · price correlation with each (bottom)",
-                        why="Falling correlation with Nasdaq or Russell = leadership splitting inside the market",
-                        out=["Above zero → S&P ahead of that future", "Below zero → that future leading"]),
-    # 10 factors
-    "factor-overview": dict(ind="21-day return of each AI-trade stock and its company-specific part",
-                            why="Large idiosyncratic part = the stock moves on its own news, not the trade",
-                            out=["Biggest flow 'Market' → riding the index", "'Idiosyncratic' → stock-specific story",
-                                 "'Weak' fit → low confidence in the split"]),
-}
-FACTOR_BRIEF = dict(ind="5-day return split into market (SPY), sector, sub-industry and company-specific flows · rolling betas · R²",
-                    why="Tells you whether the stock is moving with the AI trade or on its own",
-                    out=["Magenta (idiosyncratic) bars large → own news", "Sector beta > 1 → amplifies its sector",
-                         "R² falling → factors losing grip, stock decoupling"])
 DROP_BLOCKS = {"corridor"}
-
-
-def _now_text(b, dials):
-    c = b.get("current")
-    if isinstance(c, dict) and c.get("name"):
-        return c["name"]
-    if b.get("type") == "transitions" and isinstance(c, str):
-        return f"{c} · {b.get('days', '?')} days in regime"
-    if b.get("type") == "dials":
-        return " · ".join(f"{i['title'].lower()} {i['state'].lower()}" for i in b["items"])
-    if b.get("id") in ("r10-chart", "gold-chart") and dials:
-        return dials
-    if b.get("type") == "fedwatch" and b.get("rows"):
-        r = b["rows"][0]
-        return f"Next meeting {r['meeting']}: implied rate after {r['rate_after']:.2f}%"
-    return None
-
-
-def apply_briefs(sections):
-    for s in sections:
-        s["blocks"] = [b for b in s["blocks"] if b.get("id") not in DROP_BLOCKS]
-        dials = next((_now_text(b, None) for b in s["blocks"] if b.get("type") == "dials"), None)
-
-        def one(b, spec):
-            if not spec:
-                return
-            brief = [["Indicator", spec["ind"]]]
-            now = _now_text(b, dials)
-            if now:
-                brief.append(["Now", now])
-            brief.append(["Why it matters", spec["why"]])
-            if spec.get("out") and not b.get("states"):
-                brief.append(["Outcomes", " · ".join(spec["out"])])
-            b["brief"] = brief
-            b.pop("read", None)
-
-        for b in s["blocks"]:
-            one(b, BRIEF.get(b.get("id")))
-            if b.get("type") == "switch":
-                for o in b["options"]:
-                    for x in o["blocks"]:
-                        one(x, FACTOR_BRIEF if x["type"] == "chart" else
-                            dict(ind="5d / 21d / YTD contribution of each flow, and betas",
-                                 why="Compare 5d with 21d to see whether the driver is new"))
-    return sections
 
 
 def main():
@@ -2547,7 +2390,9 @@ def main():
     order = ["rates-regime", "policy", "decomp", "curve", "cross", "equities", "gold", "fx", "storm", "factors"]
     sections.sort(key=lambda s: order.index(s["id"]))
     apply_public_text(sections)
-    apply_briefs(sections)
+    for s in sections:
+        s["blocks"] = [b for b in s["blocks"] if b.get("id") not in DROP_BLOCKS]
+    TAKEAWAYS.apply(sections)
     now = dt.datetime.now(dt.timezone.utc)
     data_to = last_date(R["fred:DGS10"]) if "fred:DGS10" in R else old.get("data_to")
     try:

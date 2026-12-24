@@ -252,10 +252,6 @@ table.gt { border-collapse: separate; border-spacing: 3px; }
 @media (max-width: 640px) { .switch-sel { min-width: 0; width: 100%; } .switch-head label { width: 100%; } }
 
 /* visible "How to read" note under each block title */
-.howto { margin: 2px 0 10px; padding: 8px 11px; border-left: 2px solid var(--sec, #E9D7A5); background: rgba(255,255,255,.025);
-  font-size: 13px; line-height: 1.5; color: #b8c2cc; border-radius: 0 4px 4px 0; }
-.howto b { color: var(--sec, #E9D7A5); font-weight: 600; letter-spacing: .02em; }
-@media (max-width: 640px) { .howto { font-size: 12.5px; padding: 7px 9px; } }
 
 /* possible states key under regime charts */
 .states { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 16px; margin: 0 0 10px; font-size: 12px; line-height: 1.4; }
@@ -268,30 +264,31 @@ table.gt { border-collapse: separate; border-spacing: 3px; }
 .tabs-upd { align-self: center; display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; font-size: 10.5px; letter-spacing: .08em; color: #6b7684; white-space: nowrap; }
 .tabs-upd i { width: 6px; height: 6px; border-radius: 50%; background: #3DDC84; box-shadow: 0 0 6px #3DDC84; }
 
-/* point-form brief: Indicator · Now · Why it matters · Outcomes */
-.brief { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 2px 0 10px; padding: 8px 11px;
-  border-left: 2px solid var(--sec, #E9D7A5); background: rgba(255,255,255,.025); border-radius: 0 4px 4px 0;
-  font-size: 12.5px; line-height: 1.45; }
-.brief dt { color: var(--sec, #E9D7A5); font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; padding-top: 2px; white-space: nowrap; }
-.brief dd { margin: 0; color: #b8c2cc; }
-.brief dd.now { color: #f2f5f8; font-weight: 600; }
-.brief .states { margin: 0; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
-@media (max-width: 640px) { .brief { grid-template-columns: 1fr; gap: 0; } .brief dt { padding-top: 6px; } }
+/* point-form description: Takeaway (always shown) · What we ran · How to read · Why it matters */
+.story { margin: 2px 0 10px; padding: 9px 12px; border-left: 2px solid var(--sec, #E9D7A5); background: rgba(255,255,255,.025);
+  border-radius: 0 4px 4px 0; font-size: 13px; line-height: 1.5; }
+.story h4 { margin: 0 0 3px; color: var(--sec, #E9D7A5); font-size: 10.5px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; }
+.story ul { margin: 0; padding-left: 16px; }
+.story li, .story p { margin: 0; color: #b8c2cc; overflow-wrap: anywhere; }
+.story li + li { margin-top: 2px; }
+.sy-t li { color: #f2f5f8; }
+.story summary { margin-top: 8px; padding: 6px 0 2px; border-top: 1px solid #1d2229; color: #8a94a0; font-size: 12px; cursor: pointer; }
+.story summary:hover, .story details[open] summary { color: #d5dce3; }
+.sy-more { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 10px 28px; padding-top: 8px; font-size: 12.5px; }
+.sy-w { grid-column: 1 / -1; }
+.story .states { margin: 0 0 4px; }
+@media (max-width: 640px) { .story { padding: 8px 10px; font-size: 12.5px; } .sy-more { grid-template-columns: minmax(0, 1fr); } .story summary { padding: 9px 0 5px; } }
 
 /* outcome keys: labels wrap inside their own column, never run into the next one */
-.brief .states { grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 8px 22px; }
-.states .st { grid-template-columns: 10px minmax(0, 1fr); gap: 2px 8px; }
+.story .states { grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 8px 22px; }
+.states .st { grid-template-columns: 10px minmax(0, 1fr); gap: 2px 8px; align-content: start; }
 .states .st i { align-self: start; margin-top: 4px; }
 .states .st b { white-space: normal; line-height: 1.35; }
 .states .st span { grid-column: 2; line-height: 1.4; }
-.brief { gap: 6px 16px; }
-.brief dd { min-width: 0; overflow-wrap: anywhere; }
 /* a lone half-width card (e.g. rotation map) centres its fixed-size content */
 .card.orphan .rrg { max-width: 760px; margin-left: auto; margin-right: auto; }
 @media (max-width: 640px) {
-  .brief { padding: 8px 10px; font-size: 12px; }
-  .brief dt { font-size: 10px; }
-  .brief .states { grid-template-columns: 1fr; gap: 7px; }
+  .story .states { grid-template-columns: 1fr; gap: 7px; }
 }
 
 .svgfit { width: 100%; min-height: 200px; }
@@ -301,11 +298,6 @@ table.gt { border-collapse: separate; border-spacing: 3px; }
   .tblwrap { margin: 0 -4px; }
 }
 
-.st-fold summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; color: #8a94a0; }
-.st-fold summary::-webkit-details-marker { display: none; }
-.st-fold summary i { width: 9px; height: 9px; border-radius: 2px; background: var(--c); }
-.st-fold summary span { margin-left: 6px; text-decoration: underline dotted; text-underline-offset: 3px; }
-.st-fold[open] summary { margin-bottom: 8px; }
 
 @media (max-width: 640px) {
   /* three regime gauges side by side on phones */
@@ -351,7 +343,7 @@ body.pack main { max-width: none; padding: 0 0 40px; }
 .pg-in.side > .card:first-child { width: 250px; flex: none; }
 .pg-in.side > .card.grow { min-width: 0; }
 .pg-in.side .dials { grid-template-columns: 1fr; gap: 8px; }
-.pg-in.side .dial svg { width: 110px; height: 62px; }
+.pg-in.side .dial svg { width: 92px; height: 52px; }
 .pg-in.side .lvl .big { font-size: 32px; }
 .pg .card h3, .pg .info-btn, .pg .info, .pg .hint { display: none; }
 .pg .card .head:not(:has(.pill)) { display: none; }
@@ -359,7 +351,15 @@ body.pack main { max-width: none; padding: 0 0 40px; }
 .pg .card.grow .chartwrap { flex: 1; min-height: 240px; }
 .pg .card.grow .chartbox { height: 100%; }
 .pg .rrg { max-width: 560px; margin: 0 auto; }
-.pg .brief { margin-bottom: 8px; padding: 6px 11px; font-size: 12px; }
+/* printed pack: everything visible, in one row; pages with a colour key put the key on its own row */
+.pg .story { display: grid; grid-template-columns: 1.5fr 1fr 1.2fr .8fr; gap: 6px 22px; margin-bottom: 8px; padding: 6px 11px; font-size: 11.5px; line-height: 1.4; }
+.pg .sy-more { display: contents; }
+.pg .sy-c { font-size: 10.5px; line-height: 1.35; min-width: 0; }
+.pg .sy-w { grid-column: auto; }
+.pg .story.keyed { grid-template-columns: 1.5fr 1.2fr .8fr; }
+.pg .story.keyed .sy-r { grid-column: 1 / -1; order: 1; }
+.pg .story .states { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 14px; font-size: 10px; }
+.pg .story .states b, .pg .story .states span { line-height: 1.25; }
 .pg-foot { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line);
   font: 9.5px/1.5 var(--mono); letter-spacing: .22em; text-transform: uppercase; color: var(--brand-dim); }
 .pg-foot span:last-child { text-align: right; color: var(--faint); }

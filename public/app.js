@@ -30,6 +30,25 @@
     return Math.min(d, 4);
   };
 
+  // ---------------------------------------------------------------- point-form description
+  // Takeaway is always visible; method and reading guide fold away (the printed pack shows them all).
+  function story(b) {
+    const st = b.story;
+    const ul = (items) => el("ul", {}, ...items.map((x) => el("li", {}, x)));
+    const read = [];
+    if (b.states) read.push(el("div", { class: "states" }, ...b.states.map((x) =>
+      el("div", { class: "st" }, el("i", { style: `--c:${x.color}` }), el("b", {}, x.label), el("span", {}, x.meaning)))));
+    if (st.read.length) read.push(ul(st.read));
+    const more = [
+      el("div", { class: "sy-c" }, el("h4", {}, "What we ran"), ul(st.ran)),
+      el("div", { class: "sy-c sy-r" }, el("h4", {}, "How to read"), ...read),
+      st.why ? el("div", { class: "sy-c sy-w" }, el("h4", {}, "Why it matters"), el("p", {}, st.why)) : null];
+    return el("div", { class: "story" + (b.states ? " keyed" : "") },
+      el("div", { class: "sy-t" }, el("h4", {}, "Takeaway"), ul(st.take)),
+      PACK ? el("div", { class: "sy-more" }, ...more)
+        : el("details", {}, el("summary", {}, "How it works and how to read it"), el("div", { class: "sy-more" }, ...more)));
+  }
+
   // ---------------------------------------------------------------- card shell
   function card(b, extraHead) {
     const c = el("div", { class: "card" + (b.wide ? " wide" : ""), id: b.id });
@@ -40,21 +59,7 @@
       b.current ? el("span", { class: "pill", style: `--c:${b.current.color}` }, b.current.name + (b.current.days != null ? ` · ${b.current.days}d` : "")) : null,
       extraHead || null);
     c.append(el("div", { class: "head" }, left, btn));
-    if (b.brief || b.states) {
-      const dl = el("dl", { class: "brief" });
-      for (const [k, v] of b.brief || []) dl.append(el("dt", {}, k), el("dd", { class: k === "Now" ? "now" : "" }, v));
-      if (b.states) {
-        const grid = el("div", { class: "states" }, ...b.states.map((x) =>
-          el("div", { class: "st" }, el("i", { style: `--c:${x.color}` }), el("b", {}, x.label), el("span", {}, x.meaning))));
-        // phones: long keys fold behind a one-line summary of the colours
-        const body = MOBILE && b.states.length > 2
-          ? el("details", { class: "st-fold" }, el("summary", {}, ...b.states.map((x) => el("i", { style: `--c:${x.color}` })),
-              el("span", {}, `${b.states.length} states · tap to see what each means`)), grid)
-          : grid;
-        dl.append(el("dt", {}, "Outcomes"), el("dd", {}, body));
-      }
-      c.append(dl);
-    } else if (b.read) c.append(el("p", { class: "howto" }, el("b", {}, "How to read · "), b.read));
+    if (b.story) c.append(story(b));
     if (info) c.append(info);
     return c;
   }
@@ -248,6 +253,7 @@
         el("div", { class: "t" }, it.title), el("div", { html: gauge(it.strength, it.color) }),
         el("div", { class: "st" }, it.state), el("div", { class: "meta" }, it.meta || `impulse ${sgn(it.value, 2)} · ${it.days}d in regime`))));
     c.append(g);
+    if (b.story && !PACK) c.append(story(b));     // in the pack the gauges sit beside the chart that carries the description
     return c;
   }
 
@@ -776,7 +782,7 @@
         if (b.type === "table" && b.rows.length > ROWS + 3) {
           const parts = Math.ceil(b.rows.length / ROWS);
           for (let k = 0; k < parts; k++)
-            pages.push({ sec: s, title: `${title} (${k + 1}/${parts})`, blocks: [...(k ? [] : carry), { ...b, brief: k ? null : b.brief, rows: b.rows.slice(k * ROWS, (k + 1) * ROWS) }] });
+            pages.push({ sec: s, title: `${title} (${k + 1}/${parts})`, blocks: [...(k ? [] : carry), { ...b, story: k ? null : b.story, rows: b.rows.slice(k * ROWS, (k + 1) * ROWS) }] });
         } else pages.push({ sec: s, title, blocks: [...carry, b] });
         carry = [];
       }
